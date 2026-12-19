@@ -10,10 +10,11 @@ Questo branch ospita la riscrittura **100% nativa iOS (Swift / SwiftUI, iOS 18+)
 - **`Config/`**: `Base.xcconfig` e `Secrets.xcconfig.example` (copiare in `Config/Secrets.xcconfig` in locale; ignorato da Git). In CI viene generato da `SUPABASE_URL` e `SUPABASE_ANON_KEY` nei GitHub Secrets.
 - **`Shared/`**: modelli `Codable` / `Sendable` (`Exercise`, `Scheda`, `WorkoutFolder`, `SharedWidgetSnapshot`, `WorkoutActivityAttributes`) e `AppGroupStore` (persistenza JSON atomica condivisa tra app e Widget Extension).
 - **`App/Sources/`**:
-  - `Data/`: `SupabaseManager`, `WorkoutSchemaAdapter` (`@@@meta:`), `WorkoutSaveRepository` (EMOM con `set_num` e `round_totali` separati), `OfflineSchedeStore`, `FolderRepository` (`user_metadata`).
+  - `Data/`: `SupabaseManager`, `WorkoutSchemaAdapter` (`@@@meta:`), `WorkoutSaveRepository` (EMOM con `set_num` e `round_totali` separati), `OfflineSchedeStore`, `FolderRepository` (`user_metadata`), `WorkoutCheckpointStore`, `WorkoutRunRepository`.
+  - `Services/`: `WorkoutAudioManager` (`AVAudioSession` ducking), `WorkoutNotificationManager` (`beep.wav` background), `WorkoutLiveActivityManager` (`ActivityKit`).
   - `DesignSystem/`: `Theme.swift` (OLED Black `#000000`, card `#1C1C1E`, superfici `#2C2C2E`, accento `#FF5E00`, `Haptics`).
-  - `State/`: `AuthStore`, `HomeStore`, `SchedeStore` (`@MainActor @Observable`).
-  - `Views/`: UI 100% italiana in stile Apple Fitness (`AuthView`, `MainTabView`, `HomeView`, `MonthlyCalendarSheet`, `SchedeListView`, `SchedaPreviewSheet`, `QuickEditExerciseSheet`, `SettingsView`).
+  - `State/`: `AuthStore`, `HomeStore`, `SchedeStore`, `ActiveWorkoutStore` (`@MainActor @Observable`).
+  - `Views/`: UI 100% italiana in stile Apple Fitness (`AuthView`, `MainTabView`, `HomeView`, `MonthlyCalendarSheet`, `SchedeListView`, `SchedaPreviewSheet`, `QuickEditExerciseSheet`, `SettingsView`, `ActiveWorkout/`).
 - **`Widgets/`**: `NoExcusesWidgetsBundle` con `StreakWidget` (Home/Lock Screen) e `WorkoutLiveActivityWidget` (Lock Screen + Dynamic Island).
 - **`docs/database-schema.sql`**: riferimento completo dello schema Postgres/Supabase condiviso con la web app.
 
@@ -34,7 +35,7 @@ xcodebuild -project NoExcuses.xcodeproj -scheme NoExcuses -configuration Debug -
 ## Stato Milestone
 
 - **Milestone 1 (completata)**: fondamenta, XcodeGen, CI, Widget Extension base, layer Supabase retrocompatibile, Auth, Home, Calendario, Schede & Cartelle, Anteprima e Quick Edit.
-- **Milestone 2**: motore workout attivo completo (portrait + landscape), audio ducking, notifiche locali `beep.wav`, Live Activities / Dynamic Island.
+- **Milestone 2 (completata)**: motore workout attivo completo (tutti i 7 tipi di esercizio, portrait + landscape), audio ducking, notifiche locali `beep.wav`, Live Activities / Dynamic Island, checkpoint real-time, salvataggio `workout_run`/`note_workout` e coda offline base.
 - **Milestone 3**: editor completo schede e coda offline di sync (`workoutSyncManager`).
 - **Milestone 4**: storico dettagliato, grafici `Swift Charts` e report periodici.
 - **Milestone 5**: Smart Parser, OCR nativo (`Vision`), voce (`AVSpeechSynthesizer` + `Speech`) e Rep Counter (`Vision` Pose + `CoreMotion`).

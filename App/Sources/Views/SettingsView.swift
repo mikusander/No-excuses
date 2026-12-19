@@ -9,6 +9,8 @@ struct SettingsView: View {
 
     @State private var isSyncingNow = false
     @State private var syncFeedback: String?
+    @State private var audioManager = WorkoutAudioManager.shared
+    @State private var pendingOfflineWorkouts = 0
 
     var body: some View {
         NavigationStack {
@@ -41,6 +43,12 @@ struct SettingsView: View {
                     }
                     .listRowBackground(AppTheme.card)
 
+                    Section("Allenamento & Audio") {
+                        Toggle("Audio e Beep Timer (con ducking)", isOn: $audioManager.isAudioEnabled)
+                        LabeledContent("In coda offline", value: "\(pendingOfflineWorkouts)")
+                    }
+                    .listRowBackground(AppTheme.card)
+
                     Section("Sincronizzazione Offline") {
                         LabeledContent("Schede in cache", value: "\(schedeStore.schede.count)")
                         LabeledContent("Cartelle sincronizzate", value: "\(schedeStore.folders.count)")
@@ -50,14 +58,18 @@ struct SettingsView: View {
                             Task {
                                 isSyncingNow = true
                                 syncFeedback = nil
+                                let flushed = await WorkoutRunRepository.flushOfflineQueue(userId: userId)
                                 await schedeStore.loadAndSync(userId: userId)
                                 await homeStore.loadDashboard(
                                     userId: userId,
                                     schede: schedeStore.schede,
                                     folderState: schedeStore.folderState
                                 )
+                                pendingOfflineWorkouts = WorkoutRunRepository.pendingQueueCount(userId: userId)
                                 isSyncingNow = false
-                                syncFeedback = "Sincronizzazione completata."
+                                syncFeedback = flushed > 0
+                                    ? "Sincronizzati \(flushed) allenamenti dalla coda offline."
+                                    : "Sincronizzazione completata."
                                 Haptics.success()
                             }
                         } label: {
@@ -99,6 +111,9 @@ struct SettingsView: View {
                 .scrollContentBackground(.hidden)
             }
             .navigationTitle("Profilo")
+            .onAppear {
+                pendingOfflineWorkouts = WorkoutRunRepository.pendingQueueCount(userId: userId)
+            }
         }
     }
 }

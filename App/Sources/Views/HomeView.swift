@@ -10,6 +10,7 @@ struct HomeView: View {
 
     @State private var isCalendarPresented = false
     @State private var previewScheda: Scheda?
+    @State private var resumedCheckpoint: ActiveWorkoutCheckpoint?
 
     var body: some View {
         NavigationStack {
@@ -72,6 +73,32 @@ struct HomeView: View {
             .sheet(item: $previewScheda) { scheda in
                 SchedaPreviewSheet(userId: userId, initialScheda: scheda)
             }
+            .fullScreenCover(item: Binding(
+                get: { resumedCheckpoint.map { CheckpointBox(value: $0) } },
+                set: { if $0 == nil { resumedCheckpoint = nil } }
+            )) { box in
+                ActiveWorkoutView(userId: userId, checkpoint: box.value) {
+                    resumedCheckpoint = nil
+                    Task {
+                        await homeStore.loadDashboard(
+                            userId: userId,
+                            schede: schedeStore.schede,
+                            folderState: schedeStore.folderState
+                        )
+                    }
+                }
+                .environment(schedeStore)
+            }
+            .task {
+                let synced = await WorkoutRunRepository.flushOfflineQueue(userId: userId)
+                if synced > 0 {
+                    await homeStore.loadDashboard(
+                        userId: userId,
+                        schede: schedeStore.schede,
+                        folderState: schedeStore.folderState
+                    )
+                }
+            }
         }
     }
 
@@ -90,37 +117,60 @@ struct HomeView: View {
     }
 
     private func activeCheckpointCard(_ checkpoint: ActiveWorkoutCheckpointMeta) -> some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(AppTheme.accent.opacity(0.2))
-                    .frame(width: 44, height: 44)
-                Image(systemName: "play.fill")
-                    .foregroundStyle(AppTheme.accent)
+        Button {
+            Haptics.medium()
+            if let full = WorkoutCheckpointStore.loadCheckpoint(userId: userId) {
+                resumedCheckpoint = full
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("ALLENAMENTO IN CORSO")
-                    .font(.caption2.weight(.black))
-                    .tracking(0.8)
-                    .foregroundStyle(AppTheme.accent)
-                Text(checkpoint.workoutName)
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                Text("Esercizio \(checkpoint.currentExerciseIndex + 1) di \(max(1, checkpoint.totalExercises))")
-                    .font(.caption)
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(AppTheme.accent.opacity(0.2))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "play.fill")
+                        .foregroundStyle(AppTheme.accent)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("ALLENAMENTO IN CORSO")
+                        .font(.caption2.weight(.black))
+                        .tracking(0.8)
+                        .foregroundStyle(AppTheme.accent)
+                    Text(checkpoint.workoutName)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text("Esercizio \(checkpoint.currentExerciseIndex + 1) di \(max(1, checkpoint.totalExercises)) · Tocca per riprendere")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.subtleText)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(AppTheme.subtleText)
             }
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(AppTheme.subtleText)
+            .padding(16)
+            .fitnessCard(
+                cornerRadius: 20,
+                backgroundColor: AppTheme.card,
+                borderColor: AppTheme.accent.opacity(0.5)
+            )
         }
-        .padding(16)
-        .fitnessCard(
-            cornerRadius: 20,
-            backgroundColor: AppTheme.card,
-            borderColor: AppTheme.accent.opacity(0.5)
-        )
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                if let full = WorkoutCheckpointStore.loadCheckpoint(userId: userId) {
+                    resumedCheckpoint = full
+                }
+            } label: {
+                Label("Riprendi allenamento", systemImage: "play.fill")
+            }
+            Button(role: .destructive) {
+                WorkoutCheckpointStore.clear(userId: userId)
+                homeStore.activeCheckpoint = nil
+            } label: {
+                Label("Scarta checkpoint", systemImage: "trash")
+            }
+        }
     }
 
     private var quickStartCard: some View {
@@ -315,4 +365,9 @@ struct HomeView: View {
         formatter.dateFormat = "EEEE d MMM"
         return formatter.string(from: Date()).capitalized
     }
+}
+
+private struct CheckpointBox: Identifiable {
+    let id = "active-checkpoint"
+    let value: ActiveWorkoutCheckpoint
 }

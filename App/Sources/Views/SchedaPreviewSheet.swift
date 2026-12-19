@@ -140,7 +140,18 @@ struct SchedaPreviewSheet: View {
                 }
             }
             .fullScreenCover(isPresented: $isWorkoutPlaceholderPresented) {
-                ActiveWorkoutPlaceholderView(scheda: draftScheda)
+                ActiveWorkoutView(userId: userId, scheda: draftScheda) {
+                    isWorkoutPlaceholderPresented = false
+                    Task {
+                        await homeStore.loadDashboard(
+                            userId: userId,
+                            schede: schedeStore.schede,
+                            folderState: schedeStore.folderState
+                        )
+                    }
+                    dismiss()
+                }
+                .environment(schedeStore)
             }
         }
     }
@@ -269,49 +280,6 @@ struct SchedaPreviewSheet: View {
         } catch {
             Haptics.error()
             errorMessage = "Errore durante il salvataggio: \(error.localizedDescription)"
-        }
-    }
-}
-
-private struct ActiveWorkoutPlaceholderView: View {
-    let scheda: Scheda
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                AppTheme.background.ignoresSafeArea()
-                VStack(spacing: 18) {
-                    Image(systemName: "flame.circle.fill")
-                        .font(.system(size: 64))
-                        .foregroundStyle(AppTheme.accent)
-                    Text(scheda.nome)
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.white)
-                    Text("Il motore completo di allenamento attivo (timer in background, Live Activity, Dynamic Island, Landscape e tutti i tipi di esercizio) sarà implementato nella Milestone 2.")
-                        .font(.subheadline)
-                        .foregroundStyle(AppTheme.subtleText)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 28)
-
-                    Button("Torna alla Scheda") {
-                        dismiss()
-                    }
-                    .font(.headline.weight(.bold))
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 14)
-                    .background(AppTheme.accent, in: Capsule())
-                    .foregroundStyle(.black)
-                    .padding(.top, 8)
-                }
-            }
-            .navigationTitle("Allenamento")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Chiudi") { dismiss() }
-                }
-            }
         }
     }
 }
