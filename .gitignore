@@ -1,30 +1,24 @@
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
+# Xcode / SwiftPM
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+build/
+.build/
+*.ipa
+*.xcarchive
+*.dSYM.zip
+*.dSYM
+xcuserdata/
 
-node_modules
-dist
-dist-ssr
+# Secrets & local config
+Config/Secrets.xcconfig
+.env
+.cert/
 *.local
 
-# Editor directories and files
+# macOS / Editor
+.DS_Store
 .vscode/*
 !.vscode/extensions.json
 .idea
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
 *.sw?
-.vite-dev.log
-start.sh
-stop.sh
-scripts/
-dati di debug/
-.cert/

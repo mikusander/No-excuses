@@ -1,0 +1,277 @@
+import Foundation
+import Supabase
+
+/// Gestione offline-first delle cartelle con sincronizzazione bidirezionale su `user_metadata` di Supabase
+/// (100% compatibile con `src/utils/folderManager.ts`).
+enum FolderRepository {
+    private static func fileName(for userId: String) -> String {
+        let clean = userId.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "folders_\(clean.isEmpty ? "guest" : clean).json"
+    }
+
+    static func loadState(userId: String) -> FolderLocalState {
+        AppGroupStore.load(FolderLocalState.self, fileName: fileName(for: userId)) ?? .empty
+    }
+
+    static func saveState(_ state: FolderLocalState, userId: String) {
+        AppGroupStore.save(state, fileName: fileName(for: userId))
+    }
+
+    static func folderForScheda(schedaId: Int, state: FolderLocalState) -> String? {
+        guard let folderId = state.assignments[String(schedaId)] else { return nil }
+        return state.folders.contains(where: { $0.id == folderId }) ? folderId : nil
+    }
+
+    /// Restituisce la prossima scheda in sequenza ciclica nella cartella dopo `lastSchedaId`.
+    static func nextSchedaInFolder(
+        folderId: String,
+        after lastSchedaId: Int,
+        schede: [Scheda],
+        state: FolderLocalState
+    ) -> Scheda? {
+        let inFolder = schede.filter { state.assignments[String($0.idScheda)] == folderId }
+        guard !inFolder.isEmpty else { return nil }
+        if inFolder.count == 1 { return inFolder.first }
+
+        let folder = state.folders.first(where: { $0.id == folderId })
+        let ordered: [Scheda]
+        if let customOrder = folder?.schedeOrder, !customOrder.isEmpty {
+            let map = Dictionary(uniqueKeysWithValues: inFolder.map { (String($0.idScheda), $0) })
+            var result: [Scheda] = customOrder.compactMap { map[$0] }
+            let included = Set(result.map(\.idScheda))
+            result.append(contentsOf: inFolder.filter { !included.contains($0.idScheda) })
+            ordered = result
+        } else {
+            ordered = inFolder
+        }
+
+        if let idx = ordered.firstIndex(where: { $0.idScheda == lastSchedaId }) {
+            let nextIdx = (idx + 1) % ordered.count
+            return ordered[nextIdx]
+        }
+        return ordered.first
+    }
+
+    // MARK: - Mutazioni Locali
+
+    static func createFolder(name: String, color: String = "#FF5E00", userId: String) -> FolderLocalState {
+        var state = loadState(userId: userId)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return state }
+        state.folders.append(WorkoutFolder(name: trimmed, color: color))
+        saveState(state, userId: userId)
+        return state
+    }
+
+    static func renameFolder(folderId: String, newName: String, userId: String) -> FolderLocalState {
+        var state = loadState(userId: userId)
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = state.folders.firstIndex(where: { $0.id == folderId }) else {
+            return state
+        }
+        state.folders[idx].name = trimmed
+        state.folders[idx].updatedAt = ISO8601DateFormatter.supabase.string(from: Date())
+        saveState(state, userId: userId)
+        return state
+    }
+
+    static func deleteFolder(folderId: String, userId: String) -> FolderLocalState {
+        var state = loadState(userId: userId)
+        if !state.deletedFolderIds.contains(folderId) {
+            state.deletedFolderIds.append(folderId)
+            if state.deletedFolderIds.count > 100 {
+                state.deletedFolderIds = Array(state.deletedFolderIds.suffix(100))
+            }
+        }
+        state.folders.removeAll { $0.id == folderId }
+
+        let now = ISO8601DateFormatter.supabase.string(from: Date())
+        let affectedIds = state.assignments.filter { $0.value == folderId }.map(\.key)
+        for schedaId in affectedIds {
+            state.assignments.removeValue(forKey: schedaId)
+            state.assignmentMeta[schedaId] = FolderAssignmentMetaEntry(folderId: nil, updatedAt: now)
+        }
+        saveState(state, userId: userId)
+        return state
+    }
+
+    static func assignScheda(schedaId: Int, to folderId: String?, userId: String) -> FolderLocalState {
+        var state = loadState(userId: userId)
+        let key = String(schedaId)
+        let now = ISO8601DateFormatter.supabase.string(from: Date())
+        if let folderId, !folderId.isEmpty {
+            state.assignments[key] = folderId
+            state.assignmentMeta[key] = FolderAssignmentMetaEntry(folderId: folderId, updatedAt: now)
+        } else {
+            state.assignments.removeValue(forKey: key)
+            state.assignmentMeta[key] = FolderAssignmentMetaEntry(folderId: nil, updatedAt: now)
+        }
+        saveState(state, userId: userId)
+        return state
+    }
+
+    static func cleanupDeletedScheda(schedaId: Int, userId: String) -> FolderLocalState {
+        var state = loadState(userId: userId)
+        let key = String(schedaId)
+        let now = ISO8601DateFormatter.supabase.string(from: Date())
+        if state.assignments.removeValue(forKey: key) != nil {
+            state.assignmentMeta[key] = FolderAssignmentMetaEntry(folderId: nil, updatedAt: now)
+        }
+        for idx in state.folders.indices {
+            if var order = state.folders[idx].schedeOrder, order.contains(key) {
+                order.removeAll { $0 == key }
+                state.folders[idx].schedeOrder = order
+                state.folders[idx].updatedAt = now
+            }
+        }
+        saveState(state, userId: userId)
+        return state
+    }
+
+    // MARK: - Sincronizzazione Cloud (user_metadata)
+
+    static func pushToCloud(userId: String) async {
+        guard let client = SupabaseManager.shared.client else { return }
+        let state = loadState(userId: userId)
+        do {
+            let metadata: [String: AnyJSON] = [
+                "workout_folders": try encodeToAnyJSON(state.folders),
+                "workout_folder_assignments": try encodeToAnyJSON(state.assignments),
+                "workout_deleted_folders": try encodeToAnyJSON(state.deletedFolderIds),
+                "workout_folder_assignment_meta": try encodeToAnyJSON(state.assignmentMeta),
+            ]
+            try await client.auth.update(user: UserAttributes(data: metadata))
+        } catch {
+            #if DEBUG
+            print("[FolderRepository] Errore push su Supabase: \(error)")
+            #endif
+        }
+    }
+
+    @discardableResult
+    static func syncWithCloud(userId: String) async -> FolderLocalState {
+        let local = loadState(userId: userId)
+        guard let client = SupabaseManager.shared.client else { return local }
+
+        do {
+            let user = try await client.auth.user()
+            let metadata = user.userMetadata
+
+            let cloudFolders: [WorkoutFolder] = decodeFromAnyJSON(metadata["workout_folders"]) ?? []
+            let cloudAssignments: [String: String] = decodeFromAnyJSON(metadata["workout_folder_assignments"]) ?? [:]
+            let cloudDeleted: [String] = decodeFromAnyJSON(metadata["workout_deleted_folders"]) ?? []
+            let cloudMeta: [String: FolderAssignmentMetaEntry] = decodeFromAnyJSON(metadata["workout_folder_assignment_meta"]) ?? [:]
+
+            let allDeleted = Array(Set(cloudDeleted).union(local.deletedFolderIds))
+            let deletedSet = Set(allDeleted)
+
+            // Merge LWW cartelle
+            var folderMap: [String: WorkoutFolder] = [:]
+            for folder in cloudFolders + local.folders {
+                guard !deletedSet.contains(folder.id) else { continue }
+                if let existing = folderMap[folder.id] {
+                    let existingTs = timestampMs(existing.updatedAt ?? existing.createdAt)
+                    let incomingTs = timestampMs(folder.updatedAt ?? folder.createdAt)
+                    if incomingTs >= existingTs {
+                        folderMap[folder.id] = folder
+                    }
+                } else {
+                    folderMap[folder.id] = folder
+                }
+            }
+            let mergedFolders = Array(folderMap.values).sorted { $0.createdAt < $1.createdAt }
+            let validFolderIds = Set(mergedFolders.map(\.id))
+
+            // Merge LWW assegnazioni per scheda
+            let allSchedaIds = Set(cloudAssignments.keys)
+                .union(local.assignments.keys)
+                .union(cloudMeta.keys)
+                .union(local.assignmentMeta.keys)
+
+            var mergedAssignments: [String: String] = [:]
+            var mergedMeta: [String: FolderAssignmentMetaEntry] = [:]
+
+            for schedaId in allSchedaIds {
+                let localEntry = local.assignmentMeta[schedaId] ?? local.assignments[schedaId].map {
+                    FolderAssignmentMetaEntry(folderId: $0, updatedAt: "")
+                }
+                let cloudEntry = cloudMeta[schedaId] ?? cloudAssignments[schedaId].map {
+                    FolderAssignmentMetaEntry(folderId: $0, updatedAt: "")
+                }
+
+                let winner: FolderAssignmentMetaEntry?
+                if let l = localEntry, let c = cloudEntry {
+                    let lt = timestampMs(l.updatedAt)
+                    let ct = timestampMs(c.updatedAt)
+                    if lt > 0 && ct > 0 {
+                        winner = lt >= ct ? l : c
+                    } else if lt > 0 {
+                        winner = l
+                    } else if ct > 0 {
+                        winner = c
+                    } else {
+                        winner = local.assignments[schedaId] != nil ? l : c
+                    }
+                } else {
+                    winner = localEntry ?? cloudEntry
+                }
+
+                guard let winner else { continue }
+                if let folderId = winner.folderId,
+                   !deletedSet.contains(folderId),
+                   validFolderIds.contains(folderId) {
+                    mergedAssignments[schedaId] = folderId
+                    if !winner.updatedAt.isEmpty {
+                        mergedMeta[schedaId] = FolderAssignmentMetaEntry(folderId: folderId, updatedAt: winner.updatedAt)
+                    }
+                } else if !winner.updatedAt.isEmpty {
+                    mergedMeta[schedaId] = FolderAssignmentMetaEntry(folderId: nil, updatedAt: winner.updatedAt)
+                }
+            }
+
+            let merged = FolderLocalState(
+                folders: mergedFolders,
+                assignments: mergedAssignments,
+                assignmentMeta: mergedMeta,
+                deletedFolderIds: allDeleted
+            )
+
+            saveState(merged, userId: userId)
+
+            let cloudNeedsPush =
+                cloudFolders != mergedFolders ||
+                cloudAssignments != mergedAssignments ||
+                Set(cloudDeleted) != Set(allDeleted) ||
+                cloudMeta != mergedMeta
+
+            if cloudNeedsPush && (!mergedFolders.isEmpty || !allDeleted.isEmpty || !mergedMeta.isEmpty) {
+                await pushToCloud(userId: userId)
+            }
+
+            return merged
+        } catch {
+            #if DEBUG
+            print("[FolderRepository] Errore sync con Supabase: \(error)")
+            #endif
+            return local
+        }
+    }
+
+    // MARK: - Helpers AnyJSON
+
+    private static func timestampMs(_ iso: String) -> TimeInterval {
+        SupabaseDateParser.parse(iso)?.timeIntervalSince1970 ?? 0
+    }
+
+    private static func encodeToAnyJSON<T: Encodable>(_ value: T) throws -> AnyJSON {
+        let data = try JSONEncoder().encode(value)
+        return try JSONDecoder().decode(AnyJSON.self, from: data)
+    }
+
+    private static func decodeFromAnyJSON<T: Decodable>(_ json: AnyJSON?) -> T? {
+        guard let json else { return nil }
+        guard let data = try? JSONEncoder().encode(json) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+}

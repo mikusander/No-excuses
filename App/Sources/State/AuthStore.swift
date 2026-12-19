@@ -1,0 +1,233 @@
+import Foundation
+import Observation
+import Supabase
+
+private struct CachedAuthUser: Codable, Sendable {
+    let id: String
+    let email: String?
+    let username: String?
+
+    static let fileName = "cached_auth_user_v1.json"
+}
+
+private struct ProfileRow: Decodable {
+    let username: String?
+}
+
+@MainActor
+@Observable
+final class AuthStore {
+    var userId: String?
+    var email: String?
+    var username: String?
+    var isLoading: Bool = true
+    var isSubmitting: Bool = false
+    var errorMessage: String?
+    var infoMessage: String?
+    var configError: String?
+
+    var isAuthenticated: Bool {
+        userId != nil
+    }
+
+    var displayName: String {
+        if let username, !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return username
+        }
+        if let email, let prefix = email.split(separator: "@").first {
+            return String(prefix).capitalized
+        }
+        return "Atleta"
+    }
+
+    @ObservationIgnored
+    private var authListenerTask: Task<Void, Never>?
+
+    init() {
+        self.configError = SupabaseManager.shared.configError
+        if configError != nil {
+            self.isLoading = false
+            return
+        }
+        startListening()
+    }
+
+    deinit {
+        authListenerTask?.cancel()
+    }
+
+    private func startListening() {
+        guard let client = SupabaseManager.shared.client else {
+            isLoading = false
+            return
+        }
+
+        authListenerTask = Task { [weak self] in
+            // Caricamento iniziale sessione (con fallback offline)
+            do {
+                let session = try await client.auth.session
+                guard let self else { return }
+                await self.applySignedInUser(id: session.user.id.uuidString.lowercased(), email: session.user.email)
+                self.isLoading = false
+            } catch {
+                guard let self else { return }
+                if let cached = AppGroupStore.load(CachedAuthUser.self, fileName: CachedAuthUser.fileName) {
+                    self.userId = cached.id
+                    self.email = cached.email
+                    self.username = cached.username
+                }
+                self.isLoading = false
+            }
+
+            // Ascolto continuo eventi auth
+            for await (event, session) in client.auth.authStateChanges {
+                guard let self, !Task.isCancelled else { break }
+                switch event {
+                case .signedOut:
+                    self.clearLocalUser()
+                    self.isLoading = false
+                case .signedIn, .initialSession, .tokenRefreshed, .userUpdated:
+                    if let session {
+                        await self.applySignedInUser(
+                            id: session.user.id.uuidString.lowercased(),
+                            email: session.user.email
+                        )
+                    }
+                    self.isLoading = false
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    private func applySignedInUser(id: String, email: String?) async {
+        self.userId = id
+        self.email = email
+        let existingCached = AppGroupStore.load(CachedAuthUser.self, fileName: CachedAuthUser.fileName)
+        if existingCached?.id == id, let cachedName = existingCached?.username {
+            self.username = cachedName
+        }
+        await refreshProfileUsername(userId: id)
+        AppGroupStore.save(
+            CachedAuthUser(id: id, email: email, username: self.username),
+            fileName: CachedAuthUser.fileName
+        )
+    }
+
+    func refreshProfileUsername(userId: String) async {
+        guard let client = SupabaseManager.shared.client else { return }
+        do {
+            let rows: [ProfileRow] = try await client
+                .from("profili")
+                .select("username")
+                .eq("id_utente", value: userId)
+                .limit(1)
+                .execute()
+                .value
+            if let name = rows.first?.username, !name.isEmpty {
+                self.username = name
+            }
+        } catch {
+            // Fallback silenzioso su cache/email
+        }
+    }
+
+    func signIn(email: String, password: String) async {
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedEmail.isEmpty, !password.isEmpty else {
+            errorMessage = "Inserisci email e password."
+            return
+        }
+        errorMessage = nil
+        infoMessage = nil
+        isSubmitting = true
+        defer { isSubmitting = false }
+
+        do {
+            let client = try SupabaseManager.shared.requireClient()
+            let session = try await client.auth.signIn(email: trimmedEmail, password: password)
+            await applySignedInUser(id: session.user.id.uuidString.lowercased(), email: session.user.email)
+            Haptics.success()
+        } catch {
+            Haptics.error()
+            errorMessage = localizedAuthError(error)
+        }
+    }
+
+    func signUp(email: String, password: String) async {
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedEmail.isEmpty, password.count >= 6 else {
+            errorMessage = "Inserisci un'email valida e una password di almeno 6 caratteri."
+            return
+        }
+        errorMessage = nil
+        infoMessage = nil
+        isSubmitting = true
+        defer { isSubmitting = false }
+
+        do {
+            let client = try SupabaseManager.shared.requireClient()
+            let response = try await client.auth.signUp(email: trimmedEmail, password: password)
+            if let session = response.session {
+                await applySignedInUser(id: session.user.id.uuidString.lowercased(), email: session.user.email)
+                Haptics.success()
+            } else {
+                infoMessage = "Controlla la tua email per confermare l'account prima di accedere."
+                Haptics.success()
+            }
+        } catch {
+            Haptics.error()
+            errorMessage = localizedAuthError(error)
+        }
+    }
+
+    func sendPasswordReset(email: String) async {
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedEmail.isEmpty else {
+            errorMessage = "Inserisci l'email associata al tuo account."
+            return
+        }
+        errorMessage = nil
+        infoMessage = nil
+        isSubmitting = true
+        defer { isSubmitting = false }
+
+        do {
+            let client = try SupabaseManager.shared.requireClient()
+            try await client.auth.resetPasswordForEmail(trimmedEmail)
+            infoMessage = "Ti abbiamo inviato un'email con le istruzioni per reimpostare la password."
+            Haptics.success()
+        } catch {
+            Haptics.error()
+            errorMessage = localizedAuthError(error)
+        }
+    }
+
+    func signOut() async {
+        clearLocalUser()
+        guard let client = SupabaseManager.shared.client else { return }
+        try? await client.auth.signOut()
+    }
+
+    private func clearLocalUser() {
+        userId = nil
+        email = nil
+        username = nil
+        AppGroupStore.delete(fileName: CachedAuthUser.fileName)
+    }
+
+    private func localizedAuthError(_ error: Error) -> String {
+        let text = error.localizedDescription.lowercased()
+        if text.contains("invalid login credentials") {
+            return "Email o password non corretti."
+        }
+        if text.contains("already registered") {
+            return "Esiste già un account con questa email."
+        }
+        if text.contains("network") || text.contains("offline") || text.contains("internet") {
+            return "Connessione assente. Riprova quando sei online."
+        }
+        return error.localizedDescription
+    }
+}
