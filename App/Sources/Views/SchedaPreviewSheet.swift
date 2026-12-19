@@ -12,6 +12,7 @@ struct SchedaPreviewSheet: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var editingIndex: Int?
+    @State private var isFullEditorPresented = false
     @State private var isWorkoutPlaceholderPresented = false
 
     init(userId: String, initialScheda: Scheda) {
@@ -80,6 +81,13 @@ struct SchedaPreviewSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Chiudi") { dismiss() }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        isFullEditorPresented = true
+                    } label: {
+                        Label("Modifica", systemImage: "pencil")
+                    }
+                }
                 if hasUnsavedChanges {
                     ToolbarItem(placement: .confirmationAction) {
                         Button {
@@ -137,6 +145,19 @@ struct SchedaPreviewSheet: View {
                         draftScheda.exercises[idx] = updated
                         hasUnsavedChanges = true
                     }
+                }
+            }
+            .sheet(isPresented: $isFullEditorPresented) {
+                WorkoutEditorView(
+                    userId: userId,
+                    existingScheda: draftScheda,
+                    initialFolderId: FolderRepository.folderForScheda(
+                        schedaId: draftScheda.idScheda,
+                        state: schedeStore.folderState
+                    )
+                ) { updated, _ in
+                    draftScheda = updated
+                    hasUnsavedChanges = false
                 }
             }
             .fullScreenCover(isPresented: $isWorkoutPlaceholderPresented) {

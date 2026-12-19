@@ -1,0 +1,519 @@
+import SwiftUI
+
+struct WorkoutEditorView: View {
+    let userId: String
+    let existingScheda: Scheda?
+    let onSaved: ((Scheda, Bool) -> Void)?
+
+    @Environment(SchedeStore.self) private var schedeStore
+    @Environment(HomeStore.self) private var homeStore
+    @Environment(WorkoutSyncManager.self) private var syncManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var workoutName: String
+    @State private var selectedFolderId: String?
+    @State private var exercises: [Exercise]
+    @State private var editMode: EditMode = .inactive
+    @State private var editingExerciseIndex: Int?
+    @State private var isAddingNewExercise = false
+    @State private var isCreateFolderAlertPresented = false
+    @State private var newFolderName = ""
+    @State private var isExitAlertPresented = false
+    @State private var validationError: String?
+    @State private var isSaving = false
+    @State private var didRestoreDraft = false
+
+    private var isCreateMode: Bool { existingScheda == nil }
+
+    init(
+        userId: String,
+        existingScheda: Scheda? = nil,
+        initialFolderId: String? = nil,
+        onSaved: ((Scheda, Bool) -> Void)? = nil
+    ) {
+        self.userId = userId
+        self.existingScheda = existingScheda
+        self.onSaved = onSaved
+
+        if let existingScheda {
+            self._workoutName = State(initialValue: existingScheda.nome)
+            self._selectedFolderId = State(initialValue: initialFolderId)
+            self._exercises = State(initialValue: existingScheda.exercises)
+        } else if let draft = WorkoutDraftStore.load(userId: userId) {
+            self._workoutName = State(initialValue: draft.workoutName)
+            self._selectedFolderId = State(initialValue: initialFolderId ?? draft.selectedFolderId)
+            self._exercises = State(initialValue: draft.exercises)
+            self._didRestoreDraft = State(initialValue: true)
+        } else {
+            self._workoutName = State(initialValue: "")
+            self._selectedFolderId = State(initialValue: initialFolderId)
+            self._exercises = State(initialValue: [])
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppTheme.background.ignoresSafeArea()
+
+                List {
+                    if didRestoreDraft {
+                        Section {
+                            HStack {
+                                Label("Bozza ripristinata", systemImage: "doc.text.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.accentLight)
+                                Spacer()
+                                Button("Svuota") {
+                                    workoutName = ""
+                                    exercises = []
+                                    didRestoreDraft = false
+                                    WorkoutDraftStore.clear(userId: userId)
+                                }
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.red)
+                            }
+                            .listRowBackground(AppTheme.accent.opacity(0.12))
+                        }
+                    }
+
+                    // Dettagli Scheda
+                    Section("Scheda") {
+                        TextField("Nome scheda (es. Petto e Tricipiti)", text: $workoutName)
+                            .foregroundStyle(.white)
+                            .onChange(of: workoutName) { _, _ in
+                                validationError = nil
+                                persistDraftIfNeeded()
+                            }
+
+                        HStack {
+                            Picker("Cartella", selection: $selectedFolderId) {
+                                Text("Nessuna cartella").tag(String?.none)
+                                ForEach(schedeStore.folders) { folder in
+                                    Text(folder.name).tag(Optional(folder.id))
+                                }
+                            }
+                            .onChange(of: selectedFolderId) { _, _ in
+                                persistDraftIfNeeded()
+                            }
+
+                            Button {
+                                newFolderName = ""
+                                isCreateFolderAlertPresented = true
+                            } label: {
+                                Image(systemName: "folder.badge.plus")
+                                    .foregroundStyle(AppTheme.accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .listRowBackground(AppTheme.card)
+
+                    // Esercizi (riordinabili via Drag & Drop)
+                    Section {
+                        if exercises.isEmpty {
+                            VStack(spacing: 8) {
+                                Image(systemName: "dumbbell")
+                                    .font(.title2)
+                                    .foregroundStyle(AppTheme.subtleText)
+                                Text("Nessun esercizio ancora aggiunto")
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.subtleText)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 16)
+                            .listRowBackground(AppTheme.card)
+                        } else {
+                            ForEach(Array(exercises.enumerated()), id: \.element.id) { index, exercise in
+                                Button {
+                                    if editMode == .inactive {
+                                        Haptics.light()
+                                        editingExerciseIndex = index
+                                    }
+                                } label: {
+                                    editorExerciseRow(index: index, exercise: exercise)
+                                }
+                                .buttonStyle(.plain)
+                                .listRowBackground(AppTheme.card)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) {
+                                        exercises.remove(at: index)
+                                        validationError = nil
+                                        persistDraftIfNeeded()
+                                    } label: {
+                                        Label("Elimina", systemImage: "trash")
+                                    }
+                                    Button {
+                                        duplicateExercise(at: index)
+                                    } label: {
+                                        Label("Duplica", systemImage: "plus.square.on.square")
+                                    }
+                                    .tint(.blue)
+                                }
+                                .contextMenu {
+                                    Button {
+                                        editingExerciseIndex = index
+                                    } label: {
+                                        Label("Modifica", systemImage: "pencil")
+                                    }
+                                    Button {
+                                        duplicateExercise(at: index)
+                                    } label: {
+                                        Label("Duplica", systemImage: "plus.square.on.square")
+                                    }
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        exercises.remove(at: index)
+                                        validationError = nil
+                                        persistDraftIfNeeded()
+                                    } label: {
+                                        Label("Elimina", systemImage: "trash")
+                                    }
+                                }
+                            }
+                            .onMove { from, to in
+                                exercises.move(fromOffsets: from, toOffset: to)
+                                persistDraftIfNeeded()
+                            }
+                        }
+
+                        Button {
+                            Haptics.light()
+                            isAddingNewExercise = true
+                        } label: {
+                            Label("Aggiungi Esercizio", systemImage: "plus.circle.fill")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(AppTheme.accent)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 6)
+                        }
+                        .listRowBackground(AppTheme.accent.opacity(0.10))
+                    } header: {
+                        HStack {
+                            Text("Esercizi (\(exercises.count))")
+                            Spacer()
+                            if exercises.count > 1 && editMode == .active {
+                                Text("Trascina per riordinare")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.accent)
+                            }
+                        }
+                    }
+                }
+                .scrollContentBackground(.hidden)
+                .environment(\.editMode, $editMode)
+            }
+            .navigationTitle(isCreateMode ? "Nuova Scheda" : "Modifica Scheda")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annulla") {
+                        if isCreateMode && (!workoutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !exercises.isEmpty) {
+                            isExitAlertPresented = true
+                        } else {
+                            dismiss()
+                        }
+                    }
+                }
+                if exercises.count > 1 {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(editMode == .active ? "Fine" : "Riordina") {
+                            withAnimation {
+                                editMode = editMode == .active ? .inactive : .active
+                            }
+                        }
+                        .foregroundStyle(AppTheme.accent)
+                    }
+                }
+            }
+            // Errore di validazione SEMPRE posizionato immediatamente sopra il pulsante Salva
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 10) {
+                    if let validationError {
+                        Label(validationError, systemImage: "exclamationmark.circle.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(Color.red.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.red.opacity(0.5), lineWidth: 1)
+                            )
+                    }
+
+                    Button {
+                        Task { await saveScheda() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isSaving {
+                                ProgressView().tint(.black)
+                            } else {
+                                Image(systemName: "checkmark.circle.fill")
+                            }
+                            Text(isSaving ? "Salvataggio..." : (isCreateMode ? "Salva Scheda" : "Aggiorna Scheda"))
+                                .font(.headline.weight(.bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .foregroundStyle(.black)
+                    }
+                    .disabled(isSaving)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(.ultraThinMaterial)
+            }
+            .sheet(isPresented: $isAddingNewExercise) {
+                ExerciseEditorSheet(
+                    exercise: makeInheritedDefaultExercise(),
+                    isNew: true,
+                    suggestionsProvider: { query in
+                        schedeStore.exerciseHistorySuggestions(matching: query)
+                    }
+                ) { newExercise in
+                    exercises.append(newExercise)
+                    validationError = nil
+                    persistDraftIfNeeded()
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { editingExerciseIndex != nil },
+                set: { if !$0 { editingExerciseIndex = nil } }
+            )) {
+                if let idx = editingExerciseIndex, exercises.indices.contains(idx) {
+                    ExerciseEditorSheet(
+                        exercise: exercises[idx],
+                        isNew: false,
+                        suggestionsProvider: { query in
+                            schedeStore.exerciseHistorySuggestions(matching: query)
+                        }
+                    ) { updated in
+                        exercises[idx] = updated
+                        validationError = nil
+                        persistDraftIfNeeded()
+                    }
+                }
+            }
+            .alert("Nuova Cartella", isPresented: $isCreateFolderAlertPresented) {
+                TextField("Nome cartella", text: $newFolderName)
+                Button("Annulla", role: .cancel) {}
+                Button("Crea") {
+                    let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !name.isEmpty else { return }
+                    Task {
+                        let prevIds = Set(schedeStore.folders.map(\.id))
+                        await schedeStore.createFolder(name: name, userId: userId)
+                        if let created = schedeStore.folders.first(where: { !prevIds.contains($0.id) }) {
+                            selectedFolderId = created.id
+                        }
+                        persistDraftIfNeeded()
+                    }
+                }
+            }
+            .confirmationDialog(
+                "Hai una scheda non ancora salvata",
+                isPresented: $isExitAlertPresented,
+                titleVisibility: .visible
+            ) {
+                Button("Salva bozza ed esci") {
+                    persistDraftIfNeeded()
+                    dismiss()
+                }
+                Button("Scarta bozza", role: .destructive) {
+                    WorkoutDraftStore.clear(userId: userId)
+                    dismiss()
+                }
+                Button("Continua a modificare", role: .cancel) {}
+            }
+        }
+        .onAppear {
+            if let existingScheda, selectedFolderId == nil {
+                selectedFolderId = FolderRepository.folderForScheda(
+                    schedaId: existingScheda.idScheda,
+                    state: schedeStore.folderState
+                )
+            }
+        }
+    }
+
+    private func editorExerciseRow(index: Int, exercise: Exercise) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
+                Text("\(index + 1)")
+                    .font(.caption.monospacedDigit().weight(.black))
+                    .foregroundStyle(AppTheme.accent)
+                    .frame(width: 24, height: 24)
+                    .background(AppTheme.accent.opacity(0.15), in: Circle())
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(exercise.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Senza nome" : exercise.name)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text(exercise.summaryLine)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppTheme.accentLight)
+                }
+
+                Spacer()
+
+                Text(exercise.type.badgeName)
+                    .font(.caption2.weight(.black))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(AppTheme.secondarySurface, in: Capsule())
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+
+            if index < exercises.count - 1 && exercise.transitionRestSeconds > 0 {
+                Label("Pausa dopo: \(formatDuration(exercise.transitionRestSeconds))", systemImage: "clock")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(AppTheme.subtleText)
+                    .padding(.leading, 34)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// Carry-Over Pattern: eredita set/reps/recupero dall'ultimo esercizio standard.
+    private func makeInheritedDefaultExercise() -> Exercise {
+        if let last = exercises.last, !last.type.isComplex {
+            return Exercise(
+                id: UUID().uuidString,
+                type: .reps,
+                name: "",
+                sets: max(1, last.sets),
+                reps: last.reps > 0 ? last.reps : 10,
+                durationSeconds: last.durationSeconds > 0 ? last.durationSeconds : 30,
+                restSeconds: last.restSeconds,
+                transitionRestSeconds: 0,
+                weightKg: nil,
+                orderIndex: exercises.count
+            )
+        }
+        return Exercise(
+            id: UUID().uuidString,
+            type: .reps,
+            name: "",
+            sets: 3,
+            reps: 10,
+            durationSeconds: 30,
+            restSeconds: 60,
+            transitionRestSeconds: 0,
+            weightKg: nil,
+            orderIndex: exercises.count
+        )
+    }
+
+    private func duplicateExercise(at index: Int) {
+        guard exercises.indices.contains(index) else { return }
+        var clone = exercises[index]
+        clone.id = UUID().uuidString
+        clone.subExercises = clone.subExercises?.map { sub in
+            var s = sub
+            s.id = UUID().uuidString
+            return s
+        }
+        clone.pyramidSteps = clone.pyramidSteps?.map { step in
+            var st = step
+            st.id = UUID().uuidString
+            return st
+        }
+        exercises.insert(clone, at: index + 1)
+        Haptics.light()
+        persistDraftIfNeeded()
+    }
+
+    private func persistDraftIfNeeded() {
+        guard isCreateMode else { return }
+        let draft = WorkoutDraft(
+            workoutName: workoutName,
+            selectedFolderId: selectedFolderId,
+            exercises: exercises,
+            savedAt: Date()
+        )
+        WorkoutDraftStore.save(draft, userId: userId)
+    }
+
+    private func validate() -> String? {
+        if workoutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Inserisci un nome per la scheda."
+        }
+        if exercises.isEmpty {
+            return "Aggiungi almeno un esercizio alla scheda."
+        }
+        for (idx, ex) in exercises.enumerated() {
+            switch ex.type {
+            case .superset, .circuit:
+                let label = ex.type == .circuit ? "Circuito" : "Superset"
+                guard let subs = ex.subExercises, subs.count >= 2 else {
+                    return "Il \(label) #\(idx + 1) deve contenere almeno 2 esercizi."
+                }
+                if subs.contains(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    return "Inserisci il nome per tutti gli esercizi nel \(label) #\(idx + 1)."
+                }
+            case .emom:
+                guard let subs = ex.subExercises, !subs.isEmpty else {
+                    return "L'EMOM #\(idx + 1) deve contenere almeno 1 esercizio."
+                }
+                if subs.contains(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    return "Inserisci il nome per tutti gli esercizi nell'EMOM #\(idx + 1)."
+                }
+            case .pyramid:
+                if ex.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return "Inserisci un nome per la Piramide #\(idx + 1)."
+                }
+                guard let steps = ex.pyramidSteps, !steps.isEmpty else {
+                    return "La Piramide #\(idx + 1) deve contenere almeno 1 step."
+                }
+            case .reps, .isometry, .cardio:
+                if ex.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return "Inserisci un nome per l'esercizio #\(idx + 1)."
+                }
+            }
+        }
+        return nil
+    }
+
+    private func saveScheda() async {
+        if let err = validate() {
+            validationError = err
+            Haptics.error()
+            return
+        }
+
+        validationError = nil
+        isSaving = true
+        defer { isSaving = false }
+
+        if var existing = existingScheda {
+            existing.nome = workoutName.trimmingCharacters(in: .whitespacesAndNewlines)
+            existing.exercises = exercises
+            let result = await schedeStore.saveEditedScheda(
+                existing,
+                folderId: selectedFolderId,
+                userId: userId,
+                syncManager: syncManager
+            )
+            syncManager.refreshCounts(userId: userId)
+            homeStore.updateRecommendations(schede: schedeStore.schede, folderState: schedeStore.folderState)
+            onSaved?(result.scheda, result.syncedOnline)
+            dismiss()
+        } else {
+            let result = await schedeStore.createScheda(
+                name: workoutName,
+                exercises: exercises,
+                folderId: selectedFolderId,
+                userId: userId,
+                syncManager: syncManager
+            )
+            WorkoutDraftStore.clear(userId: userId)
+            syncManager.refreshCounts(userId: userId)
+            homeStore.updateRecommendations(schede: schedeStore.schede, folderState: schedeStore.folderState)
+            onSaved?(result.scheda, result.syncedOnline)
+            dismiss()
+        }
+    }
+}

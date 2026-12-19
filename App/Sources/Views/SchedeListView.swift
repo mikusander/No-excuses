@@ -5,8 +5,12 @@ struct SchedeListView: View {
 
     @Environment(SchedeStore.self) private var schedeStore
     @Environment(HomeStore.self) private var homeStore
+    @Environment(WorkoutSyncManager.self) private var syncManager
+    @Environment(NetworkMonitor.self) private var networkMonitor
 
     @State private var previewScheda: Scheda?
+    @State private var isCreateSchedaPresented = false
+    @State private var editingScheda: Scheda?
     @State private var isCreateFolderPresented = false
     @State private var newFolderName = ""
     @State private var renamingFolder: WorkoutFolder?
@@ -22,6 +26,41 @@ struct SchedeListView: View {
                 AppTheme.background.ignoresSafeArea()
 
                 List {
+                    if !networkMonitor.isOnline || syncManager.totalPendingCount > 0 {
+                        Section {
+                            Button {
+                                Task {
+                                    await syncManager.syncAll(
+                                        userId: userId,
+                                        schedeStore: schedeStore,
+                                        homeStore: homeStore
+                                    )
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: networkMonitor.isOnline ? "arrow.triangle.2.circlepath.circle.fill" : "icloud.slash.fill")
+                                        .foregroundStyle(networkMonitor.isOnline ? AppTheme.accent : .orange)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(networkMonitor.isOnline ? "Modifiche in attesa di sync" : "Modalità Offline")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.white)
+                                        Text(syncManager.totalPendingCount > 0
+                                             ? "\(syncManager.totalPendingCount) elementi da sincronizzare"
+                                             : "Le modifiche verranno inviate al ritorno online.")
+                                            .font(.caption)
+                                            .foregroundStyle(AppTheme.subtleText)
+                                    }
+                                    Spacer()
+                                    if syncManager.isSyncing {
+                                        ProgressView().controlSize(.small).tint(AppTheme.accent)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.orange.opacity(0.12))
+                        }
+                    }
+
                     // Filtro Cartelle
                     if !schedeStore.folders.isEmpty || schedeStore.selectedFolderId != nil {
                         Section("Cartelle") {
@@ -111,6 +150,12 @@ struct SchedeListView: View {
                                         Label("Apri anteprima", systemImage: "eye")
                                     }
 
+                                    Button {
+                                        editingScheda = scheda
+                                    } label: {
+                                        Label("Modifica scheda", systemImage: "pencil")
+                                    }
+
                                     Menu {
                                         Button {
                                             Task {
@@ -180,27 +225,48 @@ struct SchedeListView: View {
                 }
                 .scrollContentBackground(.hidden)
                 .refreshable {
-                    await schedeStore.loadAndSync(userId: userId)
-                    homeStore.updateRecommendations(
-                        schede: schedeStore.schede,
-                        folderState: schedeStore.folderState
+                    await syncManager.syncAll(
+                        userId: userId,
+                        schedeStore: schedeStore,
+                        homeStore: homeStore
                     )
                 }
             }
             .navigationTitle("Schede")
             .searchable(text: $store.searchText, prompt: "Cerca scheda o esercizio")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         newFolderName = ""
                         isCreateFolderPresented = true
                     } label: {
                         Label("Nuova cartella", systemImage: "folder.badge.plus")
                     }
+                    Button {
+                        isCreateSchedaPresented = true
+                    } label: {
+                        Label("Nuova scheda", systemImage: "plus")
+                    }
                 }
             }
             .sheet(item: $previewScheda) { scheda in
                 SchedaPreviewSheet(userId: userId, initialScheda: scheda)
+            }
+            .sheet(isPresented: $isCreateSchedaPresented) {
+                WorkoutEditorView(
+                    userId: userId,
+                    initialFolderId: schedeStore.selectedFolderId
+                )
+            }
+            .sheet(item: $editingScheda) { scheda in
+                WorkoutEditorView(
+                    userId: userId,
+                    existingScheda: scheda,
+                    initialFolderId: FolderRepository.folderForScheda(
+                        schedaId: scheda.idScheda,
+                        state: schedeStore.folderState
+                    )
+                )
             }
             .alert("Nuova Cartella", isPresented: $isCreateFolderPresented) {
                 TextField("Nome cartella", text: $newFolderName)
@@ -243,7 +309,8 @@ struct SchedeListView: View {
                 Button("Elimina Scheda", role: .destructive) {
                     if let target = schedaToDelete {
                         Task {
-                            await schedeStore.deleteScheda(target, userId: userId)
+                            await schedeStore.deleteScheda(target, userId: userId, syncManager: syncManager)
+                            syncManager.refreshCounts(userId: userId)
                             homeStore.updateRecommendations(
                                 schede: schedeStore.schede,
                                 folderState: schedeStore.folderState

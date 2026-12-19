@@ -7,10 +7,14 @@ struct HomeView: View {
     @Environment(AuthStore.self) private var authStore
     @Environment(HomeStore.self) private var homeStore
     @Environment(SchedeStore.self) private var schedeStore
+    @Environment(WorkoutSyncManager.self) private var syncManager
+    @Environment(NetworkMonitor.self) private var networkMonitor
 
     @State private var isCalendarPresented = false
     @State private var previewScheda: Scheda?
     @State private var resumedCheckpoint: ActiveWorkoutCheckpoint?
+    @State private var isNewSchedaEditorPresented = false
+    @State private var hasDraftScheda = false
 
     var body: some View {
         NavigationStack {
@@ -20,6 +24,10 @@ struct HomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         headerSection
+
+                        if !networkMonitor.isOnline || syncManager.totalPendingCount > 0 {
+                            syncStatusBanner
+                        }
 
                         if let checkpoint = homeStore.activeCheckpoint {
                             activeCheckpointCard(checkpoint)
@@ -35,12 +43,12 @@ struct HomeView: View {
                     .padding(.vertical, 12)
                 }
                 .refreshable {
-                    await schedeStore.loadAndSync(userId: userId)
-                    await homeStore.loadDashboard(
+                    await syncManager.syncAll(
                         userId: userId,
-                        schede: schedeStore.schede,
-                        folderState: schedeStore.folderState
+                        schedeStore: schedeStore,
+                        homeStore: homeStore
                     )
+                    hasDraftScheda = WorkoutDraftStore.hasDraft(userId: userId)
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -73,6 +81,15 @@ struct HomeView: View {
             .sheet(item: $previewScheda) { scheda in
                 SchedaPreviewSheet(userId: userId, initialScheda: scheda)
             }
+            .sheet(isPresented: $isNewSchedaEditorPresented, onDismiss: {
+                hasDraftScheda = WorkoutDraftStore.hasDraft(userId: userId)
+            }) {
+                WorkoutEditorView(userId: userId)
+            }
+            .onAppear {
+                hasDraftScheda = WorkoutDraftStore.hasDraft(userId: userId)
+                syncManager.refreshCounts(userId: userId)
+            }
             .fullScreenCover(item: Binding(
                 get: { resumedCheckpoint.map { CheckpointBox(value: $0) } },
                 set: { if $0 == nil { resumedCheckpoint = nil } }
@@ -90,14 +107,8 @@ struct HomeView: View {
                 .environment(schedeStore)
             }
             .task {
-                let synced = await WorkoutRunRepository.flushOfflineQueue(userId: userId)
-                if synced > 0 {
-                    await homeStore.loadDashboard(
-                        userId: userId,
-                        schede: schedeStore.schede,
-                        folderState: schedeStore.folderState
-                    )
-                }
+                hasDraftScheda = WorkoutDraftStore.hasDraft(userId: userId)
+                syncManager.refreshCounts(userId: userId)
             }
         }
     }
@@ -289,6 +300,45 @@ struct HomeView: View {
         .buttonStyle(.plain)
     }
 
+    private var syncStatusBanner: some View {
+        Button {
+            Task {
+                await syncManager.syncAll(
+                    userId: userId,
+                    schedeStore: schedeStore,
+                    homeStore: homeStore
+                )
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: networkMonitor.isOnline ? "arrow.triangle.2.circlepath.circle.fill" : "icloud.slash.fill")
+                    .font(.title3)
+                    .foregroundStyle(networkMonitor.isOnline ? AppTheme.accent : .orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(networkMonitor.isOnline ? "Sincronizzazione in sospeso" : "Modalità Offline")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text(syncManager.totalPendingCount > 0
+                         ? "\(syncManager.totalPendingCount) elementi in coda offline · Tocca per inviare"
+                         : "Puoi continuare ad allenarti offline.")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.subtleText)
+                }
+                Spacer()
+                if syncManager.isSyncing {
+                    ProgressView().controlSize(.small).tint(AppTheme.accent)
+                }
+            }
+            .padding(14)
+            .fitnessCard(
+                cornerRadius: 18,
+                backgroundColor: AppTheme.card,
+                borderColor: Color.orange.opacity(0.45)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private var recentSchedeSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -296,6 +346,14 @@ struct HomeView: View {
                     .font(.headline)
                     .foregroundStyle(.white)
                 Spacer()
+                Button(hasDraftScheda ? "Riprendi bozza" : "Nuova") {
+                    Haptics.light()
+                    isNewSchedaEditorPresented = true
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.accentLight)
+                Text("·")
+                    .foregroundStyle(AppTheme.subtleText)
                 Button("Vedi tutte") {
                     onOpenSchede()
                 }

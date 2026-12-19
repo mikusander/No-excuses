@@ -6,11 +6,11 @@ struct SettingsView: View {
     @Environment(AuthStore.self) private var authStore
     @Environment(SchedeStore.self) private var schedeStore
     @Environment(HomeStore.self) private var homeStore
+    @Environment(WorkoutSyncManager.self) private var syncManager
+    @Environment(NetworkMonitor.self) private var networkMonitor
 
-    @State private var isSyncingNow = false
     @State private var syncFeedback: String?
     @State private var audioManager = WorkoutAudioManager.shared
-    @State private var pendingOfflineWorkouts = 0
 
     var body: some View {
         NavigationStack {
@@ -45,7 +45,7 @@ struct SettingsView: View {
 
                     Section("Allenamento & Audio") {
                         Toggle("Audio e Beep Timer (con ducking)", isOn: $audioManager.isAudioEnabled)
-                        LabeledContent("In coda offline", value: "\(pendingOfflineWorkouts)")
+                        LabeledContent("Connessione", value: networkMonitor.connectionLabel)
                     }
                     .listRowBackground(AppTheme.card)
 
@@ -53,40 +53,42 @@ struct SettingsView: View {
                         LabeledContent("Schede in cache", value: "\(schedeStore.schede.count)")
                         LabeledContent("Cartelle sincronizzate", value: "\(schedeStore.folders.count)")
                         LabeledContent("Allenamenti in cache", value: "\(homeStore.recentRuns.count)")
+                        LabeledContent("Allenamenti in coda", value: "\(syncManager.pendingWorkoutsCount)")
+                        LabeledContent("Modifiche schede in coda", value: "\(syncManager.pendingSchedeMutationsCount)")
+                        if let lastSync = syncManager.lastSyncDate {
+                            LabeledContent("Ultimo sync", value: lastSync.formatted(date: .omitted, time: .shortened))
+                        }
 
                         Button {
                             Task {
-                                isSyncingNow = true
                                 syncFeedback = nil
-                                let flushed = await WorkoutRunRepository.flushOfflineQueue(userId: userId)
-                                await schedeStore.loadAndSync(userId: userId)
-                                await homeStore.loadDashboard(
+                                await syncManager.syncAll(
                                     userId: userId,
-                                    schede: schedeStore.schede,
-                                    folderState: schedeStore.folderState
+                                    schedeStore: schedeStore,
+                                    homeStore: homeStore
                                 )
-                                pendingOfflineWorkouts = WorkoutRunRepository.pendingQueueCount(userId: userId)
-                                isSyncingNow = false
-                                syncFeedback = flushed > 0
-                                    ? "Sincronizzati \(flushed) allenamenti dalla coda offline."
-                                    : "Sincronizzazione completata."
-                                Haptics.success()
+                                if let err = syncManager.lastSyncError {
+                                    syncFeedback = "Sync parziale: \(err)"
+                                } else {
+                                    syncFeedback = "Sincronizzazione completata."
+                                    Haptics.success()
+                                }
                             }
                         } label: {
                             HStack {
                                 Label("Sincronizza ora", systemImage: "arrow.triangle.2.circlepath")
                                 Spacer()
-                                if isSyncingNow {
+                                if syncManager.isSyncing {
                                     ProgressView().controlSize(.small)
                                 }
                             }
                         }
-                        .disabled(isSyncingNow)
+                        .disabled(syncManager.isSyncing)
 
                         if let syncFeedback {
                             Text(syncFeedback)
                                 .font(.caption)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(syncManager.lastSyncError == nil ? .green : .orange)
                         }
                     }
                     .listRowBackground(AppTheme.card)
@@ -112,7 +114,7 @@ struct SettingsView: View {
             }
             .navigationTitle("Profilo")
             .onAppear {
-                pendingOfflineWorkouts = WorkoutRunRepository.pendingQueueCount(userId: userId)
+                syncManager.refreshCounts(userId: userId)
             }
         }
     }

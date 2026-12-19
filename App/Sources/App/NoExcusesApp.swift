@@ -2,9 +2,13 @@ import SwiftUI
 
 @main
 struct NoExcusesApp: App {
+    @Environment(\.scenePhase) private var scenePhase
+
     @State private var authStore = AuthStore()
     @State private var homeStore = HomeStore()
     @State private var schedeStore = SchedeStore()
+    @State private var syncManager = WorkoutSyncManager()
+    @State private var networkMonitor = NetworkMonitor.shared
 
     var body: some Scene {
         WindowGroup {
@@ -18,13 +22,35 @@ struct NoExcusesApp: App {
                         .environment(authStore)
                         .environment(homeStore)
                         .environment(schedeStore)
+                        .environment(syncManager)
+                        .environment(networkMonitor)
                         .task(id: userId) {
-                            await schedeStore.loadAndSync(userId: userId)
-                            await homeStore.loadDashboard(
+                            networkMonitor.onReconnect = {
+                                Task {
+                                    await syncManager.syncAll(
+                                        userId: userId,
+                                        schedeStore: schedeStore,
+                                        homeStore: homeStore
+                                    )
+                                }
+                            }
+                            schedeStore.loadLocalFirst(userId: userId)
+                            await syncManager.syncAll(
                                 userId: userId,
-                                schede: schedeStore.schede,
-                                folderState: schedeStore.folderState
+                                schedeStore: schedeStore,
+                                homeStore: homeStore
                             )
+                        }
+                        .onChange(of: scenePhase) { _, phase in
+                            if phase == .active {
+                                Task {
+                                    await syncManager.syncAll(
+                                        userId: userId,
+                                        schedeStore: schedeStore,
+                                        homeStore: homeStore
+                                    )
+                                }
+                            }
                         }
                 } else {
                     AuthView()
