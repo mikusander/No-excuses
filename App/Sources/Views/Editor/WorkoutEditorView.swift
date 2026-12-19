@@ -16,6 +16,7 @@ struct WorkoutEditorView: View {
     @State private var editMode: EditMode = .inactive
     @State private var editingExerciseIndex: Int?
     @State private var isAddingNewExercise = false
+    @State private var isSmartImportPresented = false
     @State private var isCreateFolderAlertPresented = false
     @State private var newFolderName = ""
     @State private var isExitAlertPresented = false
@@ -29,6 +30,8 @@ struct WorkoutEditorView: View {
         userId: String,
         existingScheda: Scheda? = nil,
         initialFolderId: String? = nil,
+        initialImportedName: String? = nil,
+        initialImportedExercises: [Exercise]? = nil,
         onSaved: ((Scheda, Bool) -> Void)? = nil
     ) {
         self.userId = userId
@@ -39,13 +42,17 @@ struct WorkoutEditorView: View {
             self._workoutName = State(initialValue: existingScheda.nome)
             self._selectedFolderId = State(initialValue: initialFolderId)
             self._exercises = State(initialValue: existingScheda.exercises)
+        } else if let importedExercises = initialImportedExercises, !importedExercises.isEmpty {
+            self._workoutName = State(initialValue: initialImportedName ?? "")
+            self._selectedFolderId = State(initialValue: initialFolderId)
+            self._exercises = State(initialValue: importedExercises)
         } else if let draft = WorkoutDraftStore.load(userId: userId) {
             self._workoutName = State(initialValue: draft.workoutName)
             self._selectedFolderId = State(initialValue: initialFolderId ?? draft.selectedFolderId)
             self._exercises = State(initialValue: draft.exercises)
             self._didRestoreDraft = State(initialValue: true)
         } else {
-            self._workoutName = State(initialValue: "")
+            self._workoutName = State(initialValue: initialImportedName ?? "")
             self._selectedFolderId = State(initialValue: initialFolderId)
             self._exercises = State(initialValue: [])
         }
@@ -188,6 +195,18 @@ struct WorkoutEditorView: View {
                                 .padding(.vertical, 6)
                         }
                         .listRowBackground(AppTheme.accent.opacity(0.10))
+
+                        Button {
+                            Haptics.light()
+                            isSmartImportPresented = true
+                        } label: {
+                            Label("Importa da Testo / Foto (OCR)", systemImage: "doc.text.viewfinder")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(AppTheme.accentLight)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 4)
+                        }
+                        .listRowBackground(AppTheme.card)
                     } header: {
                         HStack {
                             Text("Esercizi (\(exercises.count))")
@@ -275,6 +294,24 @@ struct WorkoutEditorView: View {
                     }
                 ) { newExercise in
                     exercises.append(newExercise)
+                    validationError = nil
+                    persistDraftIfNeeded()
+                }
+            }
+            .sheet(isPresented: $isSmartImportPresented) {
+                SmartImportSheet(hasExistingExercises: !exercises.isEmpty) { suggestedTitle, imported, replace in
+                    if workoutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let title = suggestedTitle, !title.isEmpty {
+                        workoutName = title
+                    }
+                    if replace {
+                        exercises = imported
+                    } else {
+                        exercises.append(contentsOf: imported)
+                    }
+                    for idx in exercises.indices {
+                        exercises[idx].orderIndex = idx
+                    }
                     validationError = nil
                     persistDraftIfNeeded()
                 }

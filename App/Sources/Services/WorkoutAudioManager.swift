@@ -17,6 +17,9 @@ final class WorkoutAudioManager: NSObject {
         }
     }
 
+    /// Impostato a `true` mentre il riconoscimento vocale è attivo per non interrompere il microfono.
+    var isVoiceRecognitionActive: Bool = false
+
     @ObservationIgnored
     private var audioPlayer: AVAudioPlayer?
     @ObservationIgnored
@@ -52,7 +55,11 @@ final class WorkoutAudioManager: NSObject {
 
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .duckOthers])
+            if isVoiceRecognitionActive {
+                try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .mixWithOthers])
+            } else {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .duckOthers])
+            }
             try session.setActive(true)
 
             let player = try AVAudioPlayer(contentsOf: url)
@@ -76,6 +83,7 @@ final class WorkoutAudioManager: NSObject {
 
     private func restoreExternalAudio() {
         audioPlayer = nil
+        guard !isVoiceRecognitionActive else { return }
         do {
             try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         } catch {

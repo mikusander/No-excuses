@@ -2,12 +2,15 @@ import SwiftUI
 
 struct ActiveWorkoutPortraitView: View {
     let store: ActiveWorkoutStore
+    let voiceCommands: WorkoutVoiceCommandManager
     let onExitTap: () -> Void
     let onOverviewTap: () -> Void
     let onNoteTap: () -> Void
+    let onRepCounterTap: () -> Void
     let onInstructionTap: () -> Void
 
     @State private var audioManager = WorkoutAudioManager.shared
+    @State private var voiceCoach = WorkoutVoiceCoach.shared
 
     var body: some View {
         VStack(spacing: 12) {
@@ -44,16 +47,47 @@ struct ActiveWorkoutPortraitView: View {
 
                 Spacer()
 
-                Button {
-                    audioManager.isAudioEnabled.toggle()
-                    Haptics.light()
-                } label: {
-                    Image(systemName: audioManager.isAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(audioManager.isAudioEnabled ? AppTheme.accent : AppTheme.subtleText)
-                        .frame(width: 36, height: 36)
-                        .background(AppTheme.card, in: Circle())
-                        .overlay(Circle().strokeBorder(AppTheme.cardBorder, lineWidth: 1))
+                HStack(spacing: 6) {
+                    Button {
+                        voiceCoach.isVoiceCoachEnabled.toggle()
+                        Haptics.light()
+                    } label: {
+                        Image(systemName: voiceCoach.isVoiceCoachEnabled ? "waveform.circle.fill" : "waveform.circle")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(voiceCoach.isVoiceCoachEnabled ? AppTheme.accent : AppTheme.subtleText)
+                            .frame(width: 34, height: 34)
+                            .background(AppTheme.card, in: Circle())
+                            .overlay(Circle().strokeBorder(AppTheme.cardBorder, lineWidth: 1))
+                    }
+
+                    Button {
+                        voiceCommands.toggleListening()
+                        Haptics.light()
+                    } label: {
+                        Image(systemName: voiceCommands.isListening ? "mic.fill" : "mic.slash.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(voiceCommands.isListening ? .red : AppTheme.subtleText)
+                            .frame(width: 34, height: 34)
+                            .background(AppTheme.card, in: Circle())
+                            .overlay(
+                                Circle().strokeBorder(
+                                    voiceCommands.isListening ? Color.red.opacity(0.6) : AppTheme.cardBorder,
+                                    lineWidth: 1
+                                )
+                            )
+                    }
+
+                    Button {
+                        audioManager.isAudioEnabled.toggle()
+                        Haptics.light()
+                    } label: {
+                        Image(systemName: audioManager.isAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(audioManager.isAudioEnabled ? AppTheme.accent : AppTheme.subtleText)
+                            .frame(width: 34, height: 34)
+                            .background(AppTheme.card, in: Circle())
+                            .overlay(Circle().strokeBorder(AppTheme.cardBorder, lineWidth: 1))
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -188,6 +222,20 @@ struct ActiveWorkoutPortraitView: View {
                                 .frame(width: 10, height: 10)
                                 .offset(x: 2, y: -2)
                         }
+                    }
+                }
+
+                if store.canUseRepCounter {
+                    Button(action: onRepCounterTap) {
+                        Image(systemName: "figure.strengthtraining.traditional")
+                            .font(.title3)
+                            .foregroundStyle(AppTheme.accentLight)
+                            .frame(width: 56, height: 56)
+                            .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(AppTheme.cardBorder, lineWidth: 1)
+                            )
                     }
                 }
 

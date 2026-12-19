@@ -22,6 +22,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>No Excuses usa la fotocamera per importare schede tramite scansione OCR e per contare le ripetizioni in tempo reale.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>No Excuses usa il microfono per i comandi vocali hands-free durante l'allenamento.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>No Excuses usa i sensori di movimento dell'iPhone per contare le ripetizioni senza fotocamera.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>No Excuses usa il riconoscimento vocale in italiano per eseguire comandi come 'fatto', 'salta recupero' e 'prossimo'.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>SUPABASE_ANON_KEY</key>

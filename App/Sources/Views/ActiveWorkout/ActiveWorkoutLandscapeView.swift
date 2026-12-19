@@ -2,12 +2,15 @@ import SwiftUI
 
 struct ActiveWorkoutLandscapeView: View {
     let store: ActiveWorkoutStore
+    let voiceCommands: WorkoutVoiceCommandManager
     let onExitTap: () -> Void
     let onOverviewTap: () -> Void
     let onNoteTap: () -> Void
+    let onRepCounterTap: () -> Void
     let onInstructionTap: () -> Void
 
     @State private var audioManager = WorkoutAudioManager.shared
+    @State private var voiceCoach = WorkoutVoiceCoach.shared
 
     var body: some View {
         VStack(spacing: 8) {
@@ -40,6 +43,28 @@ struct ActiveWorkoutLandscapeView: View {
                 Label(formatDuration(store.workoutElapsedSeconds), systemImage: "clock")
                     .font(.caption.monospacedDigit().weight(.bold))
                     .foregroundStyle(AppTheme.subtleText)
+
+                Button {
+                    voiceCoach.isVoiceCoachEnabled.toggle()
+                    Haptics.light()
+                } label: {
+                    Image(systemName: voiceCoach.isVoiceCoachEnabled ? "waveform.circle.fill" : "waveform.circle")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(voiceCoach.isVoiceCoachEnabled ? AppTheme.accent : AppTheme.subtleText)
+                        .frame(width: 30, height: 30)
+                        .background(AppTheme.card, in: Circle())
+                }
+
+                Button {
+                    voiceCommands.toggleListening()
+                    Haptics.light()
+                } label: {
+                    Image(systemName: voiceCommands.isListening ? "mic.fill" : "mic.slash.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(voiceCommands.isListening ? .red : AppTheme.subtleText)
+                        .frame(width: 30, height: 30)
+                        .background(AppTheme.card, in: Circle())
+                }
 
                 Button {
                     audioManager.isAudioEnabled.toggle()
@@ -197,6 +222,15 @@ struct ActiveWorkoutLandscapeView: View {
                                 .foregroundStyle(store.hasNote(at: store.currentExerciseIndex) ? AppTheme.accent : .white)
                                 .frame(width: 48, height: 48)
                                 .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+
+                        if store.canUseRepCounter {
+                            Button(action: onRepCounterTap) {
+                                Image(systemName: "figure.strengthtraining.traditional")
+                                    .foregroundStyle(AppTheme.accentLight)
+                                    .frame(width: 48, height: 48)
+                                    .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
                         }
 
                         Button {

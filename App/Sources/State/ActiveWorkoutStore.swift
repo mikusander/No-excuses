@@ -76,6 +76,8 @@ final class ActiveWorkoutStore {
     private var lastCheckpointSavedAt: Date = .distantPast
     @ObservationIgnored
     private var hasStartedLiveActivity: Bool = false
+    @ObservationIgnored
+    private var didAnnounceTenSecondsLeft: Bool = false
 
     // MARK: - Inizializzazione
 
@@ -90,6 +92,9 @@ final class ActiveWorkoutStore {
         }
         startOrUpdateLiveActivity(forceStart: true)
         persistCheckpoint(force: true)
+        if let first = currentExercise {
+            WorkoutVoiceCoach.shared.announceExerciseStart(first, setIndex: 0)
+        }
     }
 
     init(userId: String, checkpoint: ActiveWorkoutCheckpoint) {
@@ -429,6 +434,10 @@ final class ActiveWorkoutStore {
                 lastRestBeepSecond = rem
                 WorkoutAudioManager.shared.playCountdownTick(secondsLeft: rem)
             }
+            if restTotalSeconds >= 30 && rem == 10 && !didAnnounceTenSecondsLeft {
+                didAnnounceTenSecondsLeft = true
+                WorkoutVoiceCoach.shared.announceRestTenSecondsLeft()
+            }
             if rem <= 0 {
                 lastRestBeepSecond = nil
                 WorkoutAudioManager.shared.playTimerFinishedBeep()
@@ -506,6 +515,10 @@ final class ActiveWorkoutStore {
                 body: "Tempo scaduto per \(ex.name)",
                 fireDate: end,
                 identifier: WorkoutNotificationManager.emomIdentifier
+            )
+            WorkoutVoiceCoach.shared.announceEmomRound(
+                roundIndex: currentEmomRoundIndex,
+                totalRounds: ex.effectiveEmomRounds
             )
             startOrUpdateLiveActivity()
             persistCheckpoint(force: true)
@@ -719,6 +732,7 @@ final class ActiveWorkoutStore {
         restTotalSeconds = safe
         restRemainingSeconds = safe
         lastRestBeepSecond = nil
+        didAnnounceTenSecondsLeft = false
         let end = Date().addingTimeInterval(TimeInterval(safe))
         restEndDate = end
         let preview = upcomingRestPreview
@@ -728,6 +742,7 @@ final class ActiveWorkoutStore {
             fireDate: end,
             identifier: WorkoutNotificationManager.restIdentifier
         )
+        WorkoutVoiceCoach.shared.announceRestStart(seconds: safe)
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
     }
@@ -802,6 +817,9 @@ final class ActiveWorkoutStore {
         configureIsometryForCurrentTarget()
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
+        if let ex = currentExercise {
+            WorkoutVoiceCoach.shared.announceRestFinished(nextTitle: ex.name)
+        }
     }
 
     // MARK: - EMOM
@@ -823,6 +841,10 @@ final class ActiveWorkoutStore {
                 body: "Tempo scaduto per \(ex.name)",
                 fireDate: end,
                 identifier: WorkoutNotificationManager.emomIdentifier
+            )
+            WorkoutVoiceCoach.shared.announceEmomRound(
+                roundIndex: currentEmomRoundIndex,
+                totalRounds: ex.effectiveEmomRounds
             )
             startOrUpdateLiveActivity()
             persistCheckpoint(force: true)
@@ -924,6 +946,9 @@ final class ActiveWorkoutStore {
         configureIsometryForCurrentTarget()
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
+        if let ex = currentExercise {
+            WorkoutVoiceCoach.shared.announceRestFinished(nextTitle: ex.name)
+        }
     }
 
     private func stopIsometryTimer() {
@@ -1018,6 +1043,9 @@ final class ActiveWorkoutStore {
         configureInitialTimersForCurrentExercise()
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
+        if let ex = currentExercise {
+            WorkoutVoiceCoach.shared.announceExerciseStart(ex, setIndex: 0)
+        }
     }
 
     private func configureInitialTimersForCurrentExercise() {
@@ -1170,6 +1198,7 @@ final class ActiveWorkoutStore {
             sessionStartDate = nil
         }
         persistCheckpoint(force: true)
+        WorkoutVoiceCoach.shared.stopSpeaking()
         WorkoutNotificationManager.shared.cancelAllWorkoutNotifications()
         WorkoutLiveActivityManager.shared.endAll()
     }
@@ -1179,6 +1208,7 @@ final class ActiveWorkoutStore {
         stopRest()
         stopEmomTimer()
         stopIsometryTimer()
+        WorkoutVoiceCoach.shared.stopSpeaking()
         WorkoutNotificationManager.shared.cancelAllWorkoutNotifications()
         WorkoutLiveActivityManager.shared.endAll()
         WorkoutCheckpointStore.clear(userId: userId)
@@ -1214,6 +1244,77 @@ final class ActiveWorkoutStore {
         isSavingWorkout = false
         isCompleted = true
         Haptics.success()
+        WorkoutVoiceCoach.shared.announceWorkoutCompleted()
+    }
+
+    // MARK: - Comandi Vocali & Rep Counter
+
+    var canUseRepCounter: Bool {
+        !isResting && currentExercise != nil
+    }
+
+    var currentTargetRepsForRepCounter: Int {
+        guard let ex = currentExercise else { return 0 }
+        switch ex.type {
+        case .reps:
+            return max(0, ex.reps)
+        case .pyramid:
+            return max(0, currentPyramidStep?.reps ?? 0)
+        case .superset, .emom, .circuit:
+            return max(0, currentSubExercise?.reps ?? ex.reps)
+        case .isometry, .cardio:
+            return 0
+        }
+    }
+
+    func handleVoiceCommand(_ command: WorkoutVoiceCommand) {
+        switch command {
+        case .completePrimary:
+            completePrimaryAction()
+        case .skipRest:
+            if isResting {
+                skipRest()
+            }
+        case .addRestTime:
+            if isResting {
+                adjustRest(deltaSeconds: 15)
+            }
+        case .nextExercise:
+            nextExercise()
+        case .previousExercise:
+            previousExercise()
+        case .toggleTimer:
+            guard let ex = currentExercise else { return }
+            switch ex.type {
+            case .emom:
+                toggleEmomTimer()
+            case .isometry, .cardio:
+                toggleIsometryTimer()
+            case .circuit:
+                toggleCircuitStopwatch()
+            case .superset:
+                if isCurrentTargetDurationBased {
+                    toggleIsometryTimer()
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    func completeSetFromRepCounter(recordedReps: Int) {
+        guard let ex = currentExercise else { return }
+        if ex.type == .reps && isMaxTarget(ex.reps) && recordedReps > 0 {
+            var records = scheda.exercises[currentExerciseIndex].completedSetsRecords ?? []
+            while records.count <= currentSetIndex {
+                records.append(nil)
+            }
+            records[currentSetIndex] = Double(recordedReps)
+            scheda.exercises[currentExerciseIndex].completedSetsRecords = records
+            advanceStandardAfterSet()
+            return
+        }
+        completePrimaryAction()
     }
 
     // MARK: - Live Activity

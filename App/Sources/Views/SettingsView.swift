@@ -12,6 +12,7 @@ struct SettingsView: View {
 
     @State private var syncFeedback: String?
     @State private var audioManager = WorkoutAudioManager.shared
+    @State private var voiceCoach = WorkoutVoiceCoach.shared
 
     var body: some View {
         NavigationStack {
@@ -46,6 +47,21 @@ struct SettingsView: View {
 
                     Section("Allenamento & Audio") {
                         Toggle("Audio e Beep Timer (con ducking)", isOn: $audioManager.isAudioEnabled)
+                        Toggle("Coach Vocale (Sintesi Vocale IT)", isOn: $voiceCoach.isVoiceCoachEnabled)
+                        if voiceCoach.isVoiceCoachEnabled {
+                            Picker("Velocità voce", selection: $voiceCoach.speechRate) {
+                                Text("Lenta").tag(Float(0.44))
+                                Text("Normale").tag(Float(0.50))
+                                Text("Rapida").tag(Float(0.57))
+                            }
+                            .pickerStyle(.segmented)
+
+                            Button {
+                                voiceCoach.testVoice()
+                            } label: {
+                                Label("Prova voce", systemImage: "waveform")
+                            }
+                        }
                         LabeledContent("Connessione", value: networkMonitor.connectionLabel)
                     }
                     .listRowBackground(AppTheme.card)

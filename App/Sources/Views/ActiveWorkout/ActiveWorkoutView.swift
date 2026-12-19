@@ -8,8 +8,10 @@ struct ActiveWorkoutView: View {
     @Environment(SchedeStore.self) private var schedeStore
 
     @State private var store: ActiveWorkoutStore
+    @State private var voiceCommands = WorkoutVoiceCommandManager()
     @State private var isOverviewPresented = false
     @State private var noteSheetExerciseIndex: Int?
+    @State private var isRepCounterPresented = false
     @State private var isExitConfirmationPresented = false
     @State private var isInstructionAlertPresented = false
 
@@ -36,21 +38,35 @@ struct ActiveWorkoutView: View {
                     if proxy.size.width > proxy.size.height {
                         ActiveWorkoutLandscapeView(
                             store: store,
+                            voiceCommands: voiceCommands,
                             onExitTap: { isExitConfirmationPresented = true },
                             onOverviewTap: { isOverviewPresented = true },
                             onNoteTap: { noteSheetExerciseIndex = store.currentExerciseIndex },
+                            onRepCounterTap: { isRepCounterPresented = true },
                             onInstructionTap: { isInstructionAlertPresented = true }
                         )
                     } else {
                         ActiveWorkoutPortraitView(
                             store: store,
+                            voiceCommands: voiceCommands,
                             onExitTap: { isExitConfirmationPresented = true },
                             onOverviewTap: { isOverviewPresented = true },
                             onNoteTap: { noteSheetExerciseIndex = store.currentExerciseIndex },
+                            onRepCounterTap: { isRepCounterPresented = true },
                             onInstructionTap: { isInstructionAlertPresented = true }
                         )
                     }
                 }
+            }
+
+            if voiceCommands.isListening || voiceCommands.lastRecognizedCommand != nil {
+                VStack {
+                    voiceStatusPill
+                        .padding(.top, 56)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             if store.isSavingWorkout {
@@ -72,12 +88,34 @@ struct ActiveWorkoutView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
+            voiceCommands.onCommand = { command in
+                store.handleVoiceCommand(command)
+            }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            voiceCommands.stopListening()
+        }
+        .onChange(of: store.isCompleted) { _, completed in
+            if completed {
+                voiceCommands.stopListening()
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             store.handleScenePhaseChange(newPhase)
+            if newPhase != .active {
+                voiceCommands.stopListening()
+            }
+        }
+        .sheet(isPresented: $isRepCounterPresented) {
+            if let ex = store.currentExercise {
+                RepCounterSheet(
+                    exerciseName: ex.name,
+                    targetReps: store.currentTargetRepsForRepCounter
+                ) { recordedReps in
+                    store.completeSetFromRepCounter(recordedReps: recordedReps)
+                }
+            }
         }
         .sheet(isPresented: $isOverviewPresented) {
             WorkoutOverviewSheet(store: store, schedeStore: schedeStore)
@@ -126,5 +164,21 @@ struct ActiveWorkoutView: View {
         } message: {
             Text(store.currentExercise?.instructionNote ?? "")
         }
+    }
+
+    private var voiceStatusPill: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(voiceCommands.lastRecognizedCommand != nil ? Color.green : Color.red)
+                .frame(width: 8, height: 8)
+            Text(voiceCommands.lastRecognizedCommand ?? "In ascolto: \"Fatto\", \"Salta\", \"+Tempo\"...")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.black.opacity(0.82), in: Capsule())
+        .overlay(Capsule().strokeBorder(AppTheme.accent.opacity(0.45), lineWidth: 1))
     }
 }

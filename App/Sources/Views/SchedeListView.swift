@@ -10,6 +10,9 @@ struct SchedeListView: View {
 
     @State private var previewScheda: Scheda?
     @State private var isCreateSchedaPresented = false
+    @State private var isSmartImportPresented = false
+    @State private var importedNameForEditor: String?
+    @State private var importedExercisesForEditor: [Exercise]?
     @State private var editingScheda: Scheda?
     @State private var isCreateFolderPresented = false
     @State private var newFolderName = ""
@@ -242,8 +245,19 @@ struct SchedeListView: View {
                     } label: {
                         Label("Nuova cartella", systemImage: "folder.badge.plus")
                     }
-                    Button {
-                        isCreateSchedaPresented = true
+                    Menu {
+                        Button {
+                            importedNameForEditor = nil
+                            importedExercisesForEditor = nil
+                            isCreateSchedaPresented = true
+                        } label: {
+                            Label("Nuova scheda manuale", systemImage: "plus.circle")
+                        }
+                        Button {
+                            isSmartImportPresented = true
+                        } label: {
+                            Label("Importa da Testo / Foto (OCR)", systemImage: "doc.text.viewfinder")
+                        }
                     } label: {
                         Label("Nuova scheda", systemImage: "plus")
                     }
@@ -252,11 +266,23 @@ struct SchedeListView: View {
             .sheet(item: $previewScheda) { scheda in
                 SchedaPreviewSheet(userId: userId, initialScheda: scheda)
             }
-            .sheet(isPresented: $isCreateSchedaPresented) {
+            .sheet(isPresented: $isCreateSchedaPresented, onDismiss: {
+                importedNameForEditor = nil
+                importedExercisesForEditor = nil
+            }) {
                 WorkoutEditorView(
                     userId: userId,
-                    initialFolderId: schedeStore.selectedFolderId
+                    initialFolderId: schedeStore.selectedFolderId,
+                    initialImportedName: importedNameForEditor,
+                    initialImportedExercises: importedExercisesForEditor
                 )
+            }
+            .sheet(isPresented: $isSmartImportPresented) {
+                SmartImportSheet(hasExistingExercises: false) { suggestedTitle, imported, _ in
+                    importedNameForEditor = suggestedTitle
+                    importedExercisesForEditor = imported
+                    isCreateSchedaPresented = true
+                }
             }
             .sheet(item: $editingScheda) { scheda in
                 WorkoutEditorView(
