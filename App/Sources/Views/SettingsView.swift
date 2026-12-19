@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(AuthStore.self) private var authStore
     @Environment(SchedeStore.self) private var schedeStore
     @Environment(HomeStore.self) private var homeStore
+    @Environment(HistoryStore.self) private var historyStore
     @Environment(WorkoutSyncManager.self) private var syncManager
     @Environment(NetworkMonitor.self) private var networkMonitor
 
@@ -52,7 +53,7 @@ struct SettingsView: View {
                     Section("Sincronizzazione Offline") {
                         LabeledContent("Schede in cache", value: "\(schedeStore.schede.count)")
                         LabeledContent("Cartelle sincronizzate", value: "\(schedeStore.folders.count)")
-                        LabeledContent("Allenamenti in cache", value: "\(homeStore.recentRuns.count)")
+                        LabeledContent("Allenamenti in cache", value: "\(max(homeStore.recentRuns.count, historyStore.runs.count))")
                         LabeledContent("Allenamenti in coda", value: "\(syncManager.pendingWorkoutsCount)")
                         LabeledContent("Modifiche schede in coda", value: "\(syncManager.pendingSchedeMutationsCount)")
                         if let lastSync = syncManager.lastSyncDate {
@@ -65,7 +66,8 @@ struct SettingsView: View {
                                 await syncManager.syncAll(
                                     userId: userId,
                                     schedeStore: schedeStore,
-                                    homeStore: homeStore
+                                    homeStore: homeStore,
+                                    historyStore: historyStore
                                 )
                                 if let err = syncManager.lastSyncError {
                                     syncFeedback = "Sync parziale: \(err)"

@@ -7,6 +7,7 @@ struct NoExcusesApp: App {
     @State private var authStore = AuthStore()
     @State private var homeStore = HomeStore()
     @State private var schedeStore = SchedeStore()
+    @State private var historyStore = HistoryStore()
     @State private var syncManager = WorkoutSyncManager()
     @State private var networkMonitor = NetworkMonitor.shared
 
@@ -22,6 +23,7 @@ struct NoExcusesApp: App {
                         .environment(authStore)
                         .environment(homeStore)
                         .environment(schedeStore)
+                        .environment(historyStore)
                         .environment(syncManager)
                         .environment(networkMonitor)
                         .task(id: userId) {
@@ -30,15 +32,18 @@ struct NoExcusesApp: App {
                                     await syncManager.syncAll(
                                         userId: userId,
                                         schedeStore: schedeStore,
-                                        homeStore: homeStore
+                                        homeStore: homeStore,
+                                        historyStore: historyStore
                                     )
                                 }
                             }
                             schedeStore.loadLocalFirst(userId: userId)
+                            historyStore.loadLocalFirst(userId: userId)
                             await syncManager.syncAll(
                                 userId: userId,
                                 schedeStore: schedeStore,
-                                homeStore: homeStore
+                                homeStore: homeStore,
+                                historyStore: historyStore
                             )
                         }
                         .onChange(of: scenePhase) { _, phase in
@@ -47,7 +52,8 @@ struct NoExcusesApp: App {
                                     await syncManager.syncAll(
                                         userId: userId,
                                         schedeStore: schedeStore,
-                                        homeStore: homeStore
+                                        homeStore: homeStore,
+                                        historyStore: historyStore
                                     )
                                 }
                             }

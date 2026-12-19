@@ -1,11 +1,14 @@
 import SwiftUI
 
 struct MonthlyCalendarSheet: View {
+    let userId: String
     let activeDateKeys: Set<String>
     let runs: [WorkoutRunSummary]
 
+    @Environment(HistoryStore.self) private var historyStore
     @Environment(\.dismiss) private var dismiss
     @State private var displayedMonth: Date = Date()
+    @State private var selectedDayKey: String?
 
     private var calendar: Calendar {
         var cal = Calendar(identifier: .gregorian)
@@ -62,18 +65,28 @@ struct MonthlyCalendarSheet: View {
                                         let key = SupabaseDateParser.localDayKey(from: date, calendar: calendar)
                                         let isDone = activeDateKeys.contains(key)
                                         let isToday = calendar.isDateInToday(date)
-                                        Text("\(calendar.component(.day, from: date))")
-                                            .font(.subheadline.monospacedDigit().weight(isDone || isToday ? .bold : .regular))
-                                            .foregroundStyle(isDone ? .black : (isToday ? AppTheme.accent : .white))
-                                            .frame(width: 36, height: 36)
-                                            .background(
-                                                Circle()
-                                                    .fill(isDone ? AppTheme.accent : Color.clear)
-                                            )
-                                            .overlay(
-                                                Circle()
-                                                    .strokeBorder(isToday && !isDone ? AppTheme.accent : Color.clear, lineWidth: 1.5)
-                                            )
+                                        let isSelected = selectedDayKey == key
+                                        Button {
+                                            Haptics.light()
+                                            selectedDayKey = isSelected ? nil : key
+                                        } label: {
+                                            Text("\(calendar.component(.day, from: date))")
+                                                .font(.subheadline.monospacedDigit().weight(isDone || isToday || isSelected ? .bold : .regular))
+                                                .foregroundStyle(isDone ? .black : (isToday ? AppTheme.accent : .white))
+                                                .frame(width: 36, height: 36)
+                                                .background(
+                                                    Circle()
+                                                        .fill(isDone ? AppTheme.accent : (isSelected ? AppTheme.secondarySurface : Color.clear))
+                                                )
+                                                .overlay(
+                                                    Circle()
+                                                        .strokeBorder(
+                                                            isSelected ? Color.white : (isToday && !isDone ? AppTheme.accent : Color.clear),
+                                                            lineWidth: isSelected ? 2 : 1.5
+                                                        )
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
                                     } else {
                                         Color.clear.frame(width: 36, height: 36)
                                     }
@@ -89,9 +102,19 @@ struct MonthlyCalendarSheet: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
                             Spacer()
+                            if selectedDayKey == nil {
+                                Text("Tocca un giorno")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.subtleText)
+                            }
                         }
                         .padding(16)
                         .fitnessCard(cornerRadius: 18)
+
+                        // Sessioni del giorno selezionato
+                        if let selectedDayKey {
+                            selectedDaySection(dayKey: selectedDayKey)
+                        }
                     }
                     .padding(16)
                 }
@@ -105,6 +128,88 @@ struct MonthlyCalendarSheet: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func selectedDaySection(dayKey: String) -> some View {
+        let detailedRuns = detailedRuns(forDayKey: dayKey)
+        let summaryRuns = summaryRuns(forDayKey: dayKey)
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text(formattedDayTitle(dayKey: dayKey))
+                .font(.headline)
+                .foregroundStyle(.white)
+
+            if !detailedRuns.isEmpty {
+                ForEach(detailedRuns) { run in
+                    NavigationLink {
+                        WorkoutHistoryDetailView(userId: userId, runId: run.id)
+                    } label: {
+                        HistoryRunRowCard(run: run)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else if !summaryRuns.isEmpty {
+                ForEach(summaryRuns) { run in
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(AppTheme.accent)
+                            .font(.title3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(run.displayName)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                            if let date = run.executionDate {
+                                Text(date.formatted(date: .omitted, time: .shortened))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.subtleText)
+                            }
+                        }
+                        Spacer()
+                        if let dur = run.durataTotaleSecondi, dur > 0 {
+                            Text(formatDurationCompact(dur))
+                                .font(.caption.monospacedDigit().weight(.bold))
+                                .foregroundStyle(AppTheme.accentLight)
+                        }
+                    }
+                    .padding(14)
+                    .fitnessCard(cornerRadius: 18)
+                }
+            } else {
+                Text("Nessun allenamento registrato in questo giorno.")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.subtleText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .fitnessCard(cornerRadius: 18)
+            }
+        }
+    }
+
+    private func detailedRuns(forDayKey key: String) -> [WorkoutRunDetail] {
+        historyStore.runs.filter { run in
+            guard let date = run.executionDate else { return false }
+            return SupabaseDateParser.localDayKey(from: date, calendar: calendar) == key
+        }
+    }
+
+    private func summaryRuns(forDayKey key: String) -> [WorkoutRunSummary] {
+        runs.filter { run in
+            guard let date = run.executionDate else { return false }
+            return SupabaseDateParser.localDayKey(from: date, calendar: calendar) == key
+        }
+    }
+
+    private func formattedDayTitle(dayKey: String) -> String {
+        let input = DateFormatter()
+        input.calendar = calendar
+        input.locale = Locale(identifier: "en_US_POSIX")
+        input.dateFormat = "yyyy-MM-dd"
+        guard let date = input.date(from: dayKey) else { return "Sessioni" }
+        let output = DateFormatter()
+        output.locale = Locale(identifier: "it_IT")
+        output.dateFormat = "EEEE d MMMM"
+        return output.string(from: date).capitalized
     }
 
     private var monthTitle: String {

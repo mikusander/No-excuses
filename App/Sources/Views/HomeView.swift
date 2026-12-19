@@ -7,6 +7,7 @@ struct HomeView: View {
     @Environment(AuthStore.self) private var authStore
     @Environment(HomeStore.self) private var homeStore
     @Environment(SchedeStore.self) private var schedeStore
+    @Environment(HistoryStore.self) private var historyStore
     @Environment(WorkoutSyncManager.self) private var syncManager
     @Environment(NetworkMonitor.self) private var networkMonitor
 
@@ -46,7 +47,8 @@ struct HomeView: View {
                     await syncManager.syncAll(
                         userId: userId,
                         schedeStore: schedeStore,
-                        homeStore: homeStore
+                        homeStore: homeStore,
+                        historyStore: historyStore
                     )
                     hasDraftScheda = WorkoutDraftStore.hasDraft(userId: userId)
                 }
@@ -74,6 +76,7 @@ struct HomeView: View {
             }
             .sheet(isPresented: $isCalendarPresented) {
                 MonthlyCalendarSheet(
+                    userId: userId,
                     activeDateKeys: homeStore.activeDateKeys,
                     runs: homeStore.recentRuns
                 )
@@ -102,6 +105,7 @@ struct HomeView: View {
                             schede: schedeStore.schede,
                             folderState: schedeStore.folderState
                         )
+                        await historyStore.loadAndSync(userId: userId)
                     }
                 }
                 .environment(schedeStore)
@@ -306,7 +310,8 @@ struct HomeView: View {
                 await syncManager.syncAll(
                     userId: userId,
                     schedeStore: schedeStore,
-                    homeStore: homeStore
+                    homeStore: homeStore,
+                    historyStore: historyStore
                 )
             }
         } label: {

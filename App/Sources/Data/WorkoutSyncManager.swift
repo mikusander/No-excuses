@@ -74,7 +74,8 @@ final class WorkoutSyncManager {
     func syncAll(
         userId: String,
         schedeStore: SchedeStore,
-        homeStore: HomeStore
+        homeStore: HomeStore,
+        historyStore: HistoryStore? = nil
     ) async {
         refreshCounts(userId: userId)
         guard !isSyncing else { return }
@@ -167,6 +168,10 @@ final class WorkoutSyncManager {
             schede: schedeStore.schede,
             folderState: schedeStore.folderState
         )
+
+        if let historyStore {
+            await historyStore.loadAndSync(userId: userId)
+        }
 
         lastSyncDate = Date()
         lastSyncError = firstError

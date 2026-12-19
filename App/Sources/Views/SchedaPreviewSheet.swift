@@ -5,6 +5,7 @@ struct SchedaPreviewSheet: View {
 
     @Environment(SchedeStore.self) private var schedeStore
     @Environment(HomeStore.self) private var homeStore
+    @Environment(HistoryStore.self) private var historyStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var draftScheda: Scheda
@@ -169,6 +170,7 @@ struct SchedaPreviewSheet: View {
                             schede: schedeStore.schede,
                             folderState: schedeStore.folderState
                         )
+                        await historyStore.loadAndSync(userId: userId)
                     }
                     dismiss()
                 }

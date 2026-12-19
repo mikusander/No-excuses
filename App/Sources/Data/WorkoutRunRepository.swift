@@ -63,6 +63,29 @@ enum WorkoutRunRepository {
         loadQueue(userId: userId).count
     }
 
+    @discardableResult
+    static func updateQueuedNotes(userId: String, queuedId: String, notes: [String]) -> Bool {
+        var queue = loadQueue(userId: userId)
+        guard let idx = queue.firstIndex(where: { $0.id == queuedId }) else {
+            return false
+        }
+        queue[idx].notes = notes
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        AppGroupStore.save(queue, fileName: queueFileName(userId: userId))
+        return true
+    }
+
+    static func removeQueuedWorkout(userId: String, queuedId: String) {
+        var queue = loadQueue(userId: userId)
+        queue.removeAll { $0.id == queuedId }
+        if queue.isEmpty {
+            AppGroupStore.delete(fileName: queueFileName(userId: userId))
+        } else {
+            AppGroupStore.save(queue, fileName: queueFileName(userId: userId))
+        }
+    }
+
     static func buildTaggedNotes(
         exercises: [Exercise],
         generalNote: String,
