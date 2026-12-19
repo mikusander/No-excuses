@@ -22,8 +22,15 @@ enum AppConfiguration {
     }
 
     static var configurationError: String? {
-        if supabaseURL == nil || supabaseAnonKey.isEmpty {
-            return "Configurazione Supabase mancante o non valida. Imposta SUPABASE_URL e SUPABASE_ANON_KEY in Config/Secrets.xcconfig (o nei GitHub Secrets per la build CI)."
+        let rawURL = supabaseURLString
+        if rawURL.isEmpty {
+            return "Configurazione Supabase mancante: SUPABASE_URL non è presente nel bundle. Verifica i GitHub Secrets e rigenera l'IPA."
+        }
+        if supabaseURL == nil {
+            return "Configurazione Supabase non valida: SUPABASE_URL è malformato. Controlla il valore di SUPABASE_URL nei GitHub Secrets (deve iniziare con https://)."
+        }
+        if supabaseAnonKey.isEmpty {
+            return "Configurazione Supabase mancante: SUPABASE_ANON_KEY non è presente nel bundle. Verifica i GitHub Secrets e rigenera l'IPA."
         }
         return nil
     }

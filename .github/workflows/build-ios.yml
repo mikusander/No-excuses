@@ -32,14 +32,27 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "::warning::SUPABASE_URL o SUPABASE_ANON_KEY non configurati nei GitHub Secrets. L'app mostrerà l'avviso di configurazione mancante all'avvio."
-          fi
-          ESCAPED_URL="${SUPABASE_URL//\/\//\/\$()\/}"
-          cat > Config/Secrets.xcconfig <<EOF
-          SUPABASE_URL = ${ESCAPED_URL}
-          SUPABASE_ANON_KEY = ${SUPABASE_ANON_KEY}
-          EOF
+          python3 - <<'PY'
+          import os, sys
+
+          def clean(val: str) -> str:
+              return val.strip().strip('"').strip("'").strip()
+
+          url = clean(os.environ.get("SUPABASE_URL", ""))
+          key = clean(os.environ.get("SUPABASE_ANON_KEY", ""))
+
+          print(f"SUPABASE_URL length: {len(url)}, starts with https://: {url.startswith('https://')}, starts with http://: {url.startswith('http://')}")
+          print(f"SUPABASE_ANON_KEY length: {len(key)}")
+
+          if not url or not key:
+              print("::error::SUPABASE_URL o SUPABASE_ANON_KEY mancanti nei GitHub Repository Secrets.")
+              sys.exit(1)
+
+          escaped_url = url.replace("//", "/$()/")
+          content = f"SUPABASE_URL = {escaped_url}\nSUPABASE_ANON_KEY = {key}\n"
+          with open("Config/Secrets.xcconfig", "w", encoding="utf-8") as f:
+              f.write(content)
+          PY
 
       - name: Generate Xcode Project
         run: xcodegen generate
@@ -57,6 +70,46 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
+
+      - name: Verify Embedded Supabase Config
+        run: |
+          PLIST="$(find build/NoExcuses.xcarchive/Products/Applications -maxdepth 2 -name Info.plist | head -n 1)"
+          if [ -z "$PLIST" ]; then
+            echo "::error::Info.plist non trovato nell'archivio build/NoExcuses.xcarchive."
+            exit 1
+          fi
+          URL_VAL="$(/usr/libexec/PlistBuddy -c 'Print :SUPABASE_URL' "$PLIST" 2>/dev/null || echo "")"
+          KEY_VAL="$(/usr/libexec/PlistBuddy -c 'Print :SUPABASE_ANON_KEY' "$PLIST" 2>/dev/null || echo "")"
+          python3 - "$URL_VAL" "$KEY_VAL" <<'PY'
+          import sys
+          from urllib.parse import urlparse
+
+          url = sys.argv[1].strip()
+          key = sys.argv[2].strip()
+
+          print(f"Embedded SUPABASE_URL length: {len(url)}, scheme ok: {url.startswith(('https://', 'http://'))}")
+          print(f"Embedded SUPABASE_ANON_KEY length: {len(key)}")
+
+          errors = []
+          if not url:
+              errors.append("SUPABASE_URL vuoto nel bundle compilato.")
+          elif "\\" in url or "$()" in url or "$(" in url:
+              errors.append("SUPABASE_URL contiene caratteri di escape o variabili non espanse.")
+          else:
+              parsed = urlparse(url)
+              if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                  errors.append("SUPABASE_URL non è un URL HTTP/HTTPS valido.")
+
+          if not key:
+              errors.append("SUPABASE_ANON_KEY vuota nel bundle compilato.")
+          elif "$()" in key or "$(" in key:
+              errors.append("SUPABASE_ANON_KEY contiene variabili non espanse.")
+
+          if errors:
+              for err in errors:
+                  print(f"::error::{err}")
+              sys.exit(1)
+          PY
 
       - name: Package IPA
         run: |
