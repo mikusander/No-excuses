@@ -580,10 +580,30 @@ export const ExerciseParameterEditModal: React.FC<ExerciseParameterEditModalProp
             /* ── EMOM ── */
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
-                {/* Rounds */}
+                {/* Serie (Set) */}
                 <div>
                   <label className="text-[11px] uppercase tracking-wider font-bold text-zinc-400 mb-1 block">
-                    Round Totali
+                    Serie (Set)
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={minAllowedSets}
+                    value={sets}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) =>
+                      setSets(
+                        Math.max(minAllowedSets, parseInt(e.target.value, 10) || minAllowedSets)
+                      )
+                    }
+                    className="w-full h-11 bg-black/50 border border-white/15 focus:border-brand-orange rounded-xl text-center text-white font-black text-base outline-none transition-colors"
+                  />
+                </div>
+
+                {/* Round per Set */}
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider font-bold text-zinc-400 mb-1 block">
+                    Round per Set
                   </label>
                   <input
                     type="number"
@@ -599,7 +619,9 @@ export const ExerciseParameterEditModal: React.FC<ExerciseParameterEditModalProp
                     className="w-full h-11 bg-black/50 border border-white/15 focus:border-brand-orange rounded-xl text-center text-white font-black text-base outline-none transition-colors"
                   />
                 </div>
+              </div>
 
+              <div className="grid grid-cols-2 gap-3">
                 {/* Durata round */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
@@ -646,49 +668,49 @@ export const ExerciseParameterEditModal: React.FC<ExerciseParameterEditModalProp
                     </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Recupero tra Serie (diviso in minuti e secondi, senza preset rapidi) */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] uppercase tracking-wider font-bold text-zinc-400 block">
-                    Recupero tra Serie
-                  </label>
-                  <span className="text-xs font-mono font-bold text-brand-orange">
-                    {String(Math.floor(restSeconds / 60)).padStart(2, '0')}:{String(restSeconds % 60).padStart(2, '0')}
-                  </span>
-                </div>
-                <div className="flex bg-black/50 border border-white/15 rounded-xl overflow-hidden focus-within:border-brand-orange transition-colors h-11">
-                  <div className="relative flex-1 border-r border-white/10 flex flex-col justify-center items-center">
-                    <span className="text-[8px] text-zinc-400 uppercase font-black tracking-wider leading-none pt-1 pointer-events-none">MIN</span>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      value={Math.floor(restSeconds / 60)}
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => {
-                        const m = Math.max(0, parseInt(e.target.value, 10) || 0);
-                        setRestSeconds(m * 60 + (restSeconds % 60));
-                      }}
-                      className="w-full h-full bg-transparent text-center text-white font-mono font-black text-base focus:outline-none"
-                    />
+                {/* Recupero tra Serie (diviso in minuti e secondi, senza preset rapidi) */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] uppercase tracking-wider font-bold text-zinc-400 block truncate">
+                      Recupero tra Serie
+                    </label>
+                    <span className="text-xs font-mono font-bold text-brand-orange">
+                      {String(Math.floor(restSeconds / 60)).padStart(2, '0')}:{String(restSeconds % 60).padStart(2, '0')}
+                    </span>
                   </div>
-                  <div className="relative flex-1 flex flex-col justify-center items-center">
-                    <span className="text-[8px] text-zinc-400 uppercase font-black tracking-wider leading-none pt-1 pointer-events-none">SEC</span>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      max={59}
-                      value={restSeconds % 60}
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => {
-                        const s = Math.max(0, Math.min(59, parseInt(e.target.value, 10) || 0));
-                        setRestSeconds(Math.floor(restSeconds / 60) * 60 + s);
-                      }}
-                      className="w-full h-full bg-transparent text-center text-white font-mono font-black text-base focus:outline-none"
-                    />
+                  <div className="flex bg-black/50 border border-white/15 rounded-xl overflow-hidden focus-within:border-brand-orange transition-colors h-11">
+                    <div className="relative flex-1 border-r border-white/10 flex flex-col justify-center items-center">
+                      <span className="text-[8px] text-zinc-400 uppercase font-black tracking-wider leading-none pt-1 pointer-events-none">MIN</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        value={Math.floor(restSeconds / 60)}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => {
+                          const m = Math.max(0, parseInt(e.target.value, 10) || 0);
+                          setRestSeconds(m * 60 + (restSeconds % 60));
+                        }}
+                        className="w-full h-full bg-transparent text-center text-white font-mono font-black text-base focus:outline-none"
+                      />
+                    </div>
+                    <div className="relative flex-1 flex flex-col justify-center items-center">
+                      <span className="text-[8px] text-zinc-400 uppercase font-black tracking-wider leading-none pt-1 pointer-events-none">SEC</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={59}
+                        value={restSeconds % 60}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => {
+                          const s = Math.max(0, Math.min(59, parseInt(e.target.value, 10) || 0));
+                          setRestSeconds(Math.floor(restSeconds / 60) * 60 + s);
+                        }}
+                        className="w-full h-full bg-transparent text-center text-white font-mono font-black text-base focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>

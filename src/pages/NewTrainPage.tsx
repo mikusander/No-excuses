@@ -219,7 +219,7 @@ const normalizeExerciseDraft = (raw: unknown): ExerciseDraft => {
     type,
     name: String(ex.name || ''),
     instruction_note: String(ex.instruction_note || ''),
-    sets: toSafeInteger(ex.sets, 3, 1),
+    sets: toSafeInteger(ex.sets, type === 'emom' ? 1 : 3, 1),
     reps: toSafeInteger(ex.reps, 10, 0),
     duration_seconds: toSafeInteger(ex.duration_seconds, 30, 0),
     rest_seconds: toSafeInteger(ex.rest_seconds, 60, 0),
@@ -281,7 +281,14 @@ const NewTrainPage: React.FC = () => {
   const [openTypeMenuExerciseId, setOpenTypeMenuExerciseId] = useState<string | null>(null);
   const [focusedExerciseId, setFocusedExerciseId] = useState<string | null>(null);
   const [didAutoFocusExercise, setDidAutoFocusExercise] = useState(false);
+  const saveErrorRef = useRef<HTMLDivElement | null>(null);
   const exerciseRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
+
+  React.useEffect(() => {
+    if (error && saveErrorRef.current) {
+      saveErrorRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [error]);
 
   // ─── Drag & Drop Reordering State ───────────────────────────────────────────
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
@@ -1224,7 +1231,7 @@ const NewTrainPage: React.FC = () => {
         return {
           ...ex,
           type: 'emom',
-          sets: Math.max(1, ex.sets || 1),
+          sets: 1,
           emom_rounds: Math.max(1, ex.emom_rounds || 10),
           emom_round_duration: Math.max(1, ex.emom_round_duration || 60),
           pyramid_steps: undefined,
@@ -1979,14 +1986,6 @@ const NewTrainPage: React.FC = () => {
     clearDraftValue(key);
   };
 
-  const applyEmomDurationPreset = (exId: string, seconds: number) => {
-    void hapticLight();
-    updateExercise(exId, 'emom_round_duration', Math.max(1, seconds));
-    updateExercise(exId, 'duration_seconds', Math.max(1, seconds));
-    clearDraftValue(`${exId}:emom_round_duration:min`);
-    clearDraftValue(`${exId}:emom_round_duration:sec`);
-  };
-
   const addSubExercise = (supersetId: string) => {
     setExercises(prev => prev.map(ex => {
       if (ex.id === supersetId && ex.subExercises) {
@@ -2240,12 +2239,6 @@ const NewTrainPage: React.FC = () => {
       />
 
       <main className="flex-1 p-6 flex flex-col max-w-lg mx-auto w-full animate-sheet-enter">
-        {error && (
-          <div className="bg-red-500/20 border border-red-500 text-red-100 p-3 rounded-lg mb-4 text-sm text-center">
-            {error}
-          </div>
-        )}
-
         <div className="mb-8">
           <label className="block text-brand-grey font-semibold mb-2 ml-1">Workout Name</label>
           <input
@@ -2647,56 +2640,74 @@ const NewTrainPage: React.FC = () => {
 
                   {ex.type === 'emom' ? (
                     <div className="space-y-4 bg-black/40 p-4 rounded-3xl border border-amber-500/25 shadow-lg shadow-amber-500/5">
-                      {/* Header Box EMOM */}
-                      <div className="flex items-center justify-between px-1">
-                        <div className="flex items-center gap-2">
-                          <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
-                            <Timer size={16} />
-                          </div>
-                          <div>
-                            <span className="text-xs font-black text-amber-400 uppercase tracking-wider block">
-                              Configurazione EMOM
-                            </span>
-                            <span className="text-[10px] text-zinc-400">
-                              Every Minute On the Minute
-                            </span>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-xs font-mono font-black text-amber-300 bg-amber-500/10 border border-amber-500/20 px-3 py-1 rounded-xl block">
-                            {(() => {
-                              const totalSec = Math.max(1, ex.emom_rounds || 10) * Math.max(1, ex.emom_round_duration || 60);
-                              const mins = Math.floor(totalSec / 60);
-                              const secs = totalSec % 60;
-                              if (secs === 0) return `${mins} min totali`;
-                              if (mins > 0) return `${mins}m ${secs}s totali`;
-                              return `${secs}s totali`;
-                            })()}
-                          </span>
-                        </div>
+                      {/* Riepilogo durata totale EMOM */}
+                      <div className="flex items-center justify-end px-1">
+                        <span className="text-xs font-mono font-black text-amber-300 bg-amber-500/10 border border-amber-500/20 px-3 py-1 rounded-xl">
+                          {(() => {
+                            const totalSets = Math.max(1, ex.sets || 1);
+                            const totalSec = totalSets * Math.max(1, ex.emom_rounds || 10) * Math.max(1, ex.emom_round_duration || 60);
+                            const mins = Math.floor(totalSec / 60);
+                            const secs = totalSec % 60;
+                            const durationLabel = secs === 0
+                              ? `${mins} min totali`
+                              : mins > 0
+                                ? `${mins}m ${secs}s totali`
+                                : `${secs}s totali`;
+                            return totalSets > 1 ? `${totalSets} set · ${durationLabel}` : durationLabel;
+                          })()}
+                        </span>
                       </div>
 
-                      {/* Configurazione Giri Totali & Tempo per Round */}
+                      {/* Set e Round per Set (separati) */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        {/* 1. GIRI / ROUND TOTALI */}
+                        {/* 1. SET */}
                         <div className="flex flex-col justify-between bg-black/60 border border-white/10 rounded-2xl p-3.5 space-y-3">
-                          <div className="flex items-center justify-between">
-                            <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider">
-                              Giri / Round Totali
-                            </label>
-                            <span className="text-xs font-mono font-black text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-lg border border-amber-500/20">
-                              {ex.emom_rounds || 1} { (ex.emom_rounds || 1) === 1 ? 'round' : 'rounds' }
-                            </span>
-                          </div>
+                          <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider">
+                            Set
+                          </label>
 
                           <div className="flex items-center justify-between bg-white/5 border border-white/10 rounded-2xl p-1.5 h-14">
                             <button
                               type="button"
-                              onClick={() => {
-                                const nextRounds = Math.max(1, (ex.emom_rounds || 1) - 1);
-                                adjustExerciseNumber(ex.id, 'emom_rounds', -1);
-                                updateExercise(ex.id, 'sets', nextRounds);
-                              }}
+                              onClick={() => adjustExerciseNumber(ex.id, 'sets', -1)}
+                              className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center text-zinc-200 transition-all cursor-pointer"
+                              title="Diminuisci set"
+                            >
+                              <Minus size={18} strokeWidth={2.5} />
+                            </button>
+                            <div className="flex-1 flex items-center justify-center">
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min="1"
+                                value={getDraftOrValue(`${ex.id}:sets`, ex.sets || 1)}
+                                onChange={(e) => setDraftValue(`${ex.id}:sets`, e.target.value)}
+                                onBlur={() => commitExerciseNumber(ex.id, 'sets', `${ex.id}:sets`, 1, 1)}
+                                onFocus={onNumberFocus}
+                                className="w-20 text-center font-mono font-black text-2xl text-white bg-transparent focus:outline-none"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => adjustExerciseNumber(ex.id, 'sets', 1)}
+                              className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center text-zinc-200 transition-all cursor-pointer"
+                              title="Aumenta set"
+                            >
+                              <Plus size={18} strokeWidth={2.5} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* 2. ROUND PER SET */}
+                        <div className="flex flex-col justify-between bg-black/60 border border-white/10 rounded-2xl p-3.5 space-y-3">
+                          <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider">
+                            Round per Set
+                          </label>
+
+                          <div className="flex items-center justify-between bg-white/5 border border-white/10 rounded-2xl p-1.5 h-14">
+                            <button
+                              type="button"
+                              onClick={() => adjustExerciseNumber(ex.id, 'emom_rounds', -1)}
                               className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center text-zinc-200 transition-all cursor-pointer"
                               title="Diminuisci round"
                             >
@@ -2709,25 +2720,14 @@ const NewTrainPage: React.FC = () => {
                                 min="1"
                                 value={getDraftOrValue(`${ex.id}:emom_rounds`, ex.emom_rounds || 1)}
                                 onChange={(e) => setDraftValue(`${ex.id}:emom_rounds`, e.target.value)}
-                                onBlur={(e) => {
-                                  const rawVal = (e.currentTarget.value ?? '').trim();
-                                  commitExerciseNumber(ex.id, 'emom_rounds', `${ex.id}:emom_rounds`, 1, 1);
-                                  const parsed = parseInt(rawVal, 10);
-                                  if (Number.isFinite(parsed) && parsed >= 1) {
-                                    updateExercise(ex.id, 'sets', parsed);
-                                  }
-                                }}
+                                onBlur={() => commitExerciseNumber(ex.id, 'emom_rounds', `${ex.id}:emom_rounds`, 1, 1)}
                                 onFocus={onNumberFocus}
                                 className="w-20 text-center font-mono font-black text-2xl text-white bg-transparent focus:outline-none"
                               />
                             </div>
                             <button
                               type="button"
-                              onClick={() => {
-                                const nextRounds = (ex.emom_rounds || 1) + 1;
-                                adjustExerciseNumber(ex.id, 'emom_rounds', 1);
-                                updateExercise(ex.id, 'sets', nextRounds);
-                              }}
+                              onClick={() => adjustExerciseNumber(ex.id, 'emom_rounds', 1)}
                               className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center text-zinc-200 transition-all cursor-pointer"
                               title="Aumenta round"
                             >
@@ -2735,18 +2735,16 @@ const NewTrainPage: React.FC = () => {
                             </button>
                           </div>
                         </div>
+                      </div>
 
-                        {/* 2. TEMPO SINGOLO ROUND */}
+                      {/* Tempo Singolo Round e Recupero tra Set */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        {/* 1. TEMPO SINGOLO ROUND */}
                         <div className="flex flex-col justify-between bg-black/60 border border-white/10 rounded-2xl p-3.5 space-y-3">
-                          <div className="flex items-center justify-between">
-                            <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-                              <Timer size={14} className="text-amber-400" />
-                              <span>Tempo Singolo Round</span>
-                            </label>
-                            <span className="text-xs font-mono font-black text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-lg border border-amber-500/20">
-                              {String(Math.floor((ex.emom_round_duration || 60) / 60)).padStart(2, '0')}:{String((ex.emom_round_duration || 60) % 60).padStart(2, '0')}
-                            </span>
-                          </div>
+                          <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                            <Timer size={14} className="text-amber-400" />
+                            <span>Tempo Singolo Round</span>
+                          </label>
 
                           {/* Input Minuti e Secondi Spaziosi e Nitidi */}
                           <div className="flex items-center gap-2.5">
@@ -2789,33 +2787,51 @@ const NewTrainPage: React.FC = () => {
                               />
                             </div>
                           </div>
+                        </div>
 
-                          {/* Presets Rapidi Tempo Round */}
-                          <div className="pt-1 border-t border-white/5">
-                            <div className="flex items-center gap-1.5 justify-between">
-                              {[
-                                { label: '45s', sec: 45 },
-                                { label: '1m', sec: 60 },
-                                { label: '1m 30s', sec: 90 },
-                                { label: '2m', sec: 120 },
-                                { label: '3m', sec: 180 },
-                              ].map((preset) => {
-                                const isSelected = (ex.emom_round_duration || 60) === preset.sec;
-                                return (
-                                  <button
-                                    key={preset.sec}
-                                    type="button"
-                                    onClick={() => applyEmomDurationPreset(ex.id, preset.sec)}
-                                    className={`flex-1 py-1.5 rounded-xl text-[11px] font-black font-mono transition-all active:scale-95 cursor-pointer ${
-                                      isSelected
-                                        ? 'bg-amber-500 text-black shadow-md shadow-amber-500/20'
-                                        : 'bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/5'
-                                    }`}
-                                  >
-                                    {preset.label}
-                                  </button>
-                                );
-                              })}
+                        {/* 2. RECUPERO TRA SET */}
+                        <div className="flex flex-col justify-between bg-black/60 border border-white/10 rounded-2xl p-3.5 space-y-3">
+                          <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                            <Clock size={14} className="text-amber-400" />
+                            <span>Recupero tra Set</span>
+                          </label>
+
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex-1 bg-white/5 hover:bg-white/[0.08] focus-within:bg-white/[0.1] border border-white/10 focus-within:border-amber-500/60 rounded-2xl px-3 py-2 flex flex-col items-center justify-center transition-all h-14">
+                              <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400 leading-none mb-1">
+                                Minuti
+                              </span>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                value={getDraftOrValue(`${ex.id}:rest:min`, Math.floor((ex.rest_seconds || 0) / 60))}
+                                onChange={(e) => setDraftValue(`${ex.id}:rest:min`, e.target.value)}
+                                onBlur={() => commitRestPart(ex.id, 'min', `${ex.id}:rest:min`, ex.rest_seconds || 0)}
+                                onFocus={onNumberFocus}
+                                className="w-full text-center font-mono font-black text-2xl text-white bg-transparent focus:outline-none placeholder:text-zinc-600 leading-tight"
+                                placeholder="0"
+                              />
+                            </div>
+
+                            <span className="text-zinc-500 font-black text-2xl select-none leading-none">:</span>
+
+                            <div className="flex-1 bg-white/5 hover:bg-white/[0.08] focus-within:bg-white/[0.1] border border-white/10 focus-within:border-amber-500/60 rounded-2xl px-3 py-2 flex flex-col items-center justify-center transition-all h-14">
+                              <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400 leading-none mb-1">
+                                Secondi
+                              </span>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                max="59"
+                                value={getDraftOrValue(`${ex.id}:rest:sec`, (ex.rest_seconds || 0) % 60)}
+                                onChange={(e) => setDraftValue(`${ex.id}:rest:sec`, e.target.value)}
+                                onBlur={() => commitRestPart(ex.id, 'sec', `${ex.id}:rest:sec`, ex.rest_seconds || 0)}
+                                onFocus={onNumberFocus}
+                                className="w-full text-center font-mono font-black text-2xl text-white bg-transparent focus:outline-none placeholder:text-zinc-600 leading-tight"
+                                placeholder="00"
+                              />
                             </div>
                           </div>
                         </div>
@@ -4051,18 +4067,30 @@ const NewTrainPage: React.FC = () => {
           </button>
         </div>
 
-        <button
-          onClick={saveWorkout}
-          disabled={loading || exercises.length === 0}
-          className="w-full bg-brand-orange hover:bg-brand-lightOrange text-black font-bold text-lg py-4 rounded-xl flex items-center justify-center transition-colors disabled:opacity-50 mt-auto shadow-lg shadow-brand-orange/20"
-        >
-          {loading ? 'Saving...' : (
-            <>
-              <Save size={24} className="mr-2" />
-              SAVE WORKOUT
-            </>
+        <div className="mt-auto space-y-3">
+          {error && (
+            <div
+              ref={saveErrorRef}
+              role="alert"
+              className="bg-red-500/20 border border-red-500 text-red-100 p-3 rounded-xl text-sm text-center font-medium"
+            >
+              {error}
+            </div>
           )}
-        </button>
+
+          <button
+            onClick={saveWorkout}
+            disabled={loading || exercises.length === 0}
+            className="w-full bg-brand-orange hover:bg-brand-lightOrange text-black font-bold text-lg py-4 rounded-xl flex items-center justify-center transition-colors disabled:opacity-50 shadow-lg shadow-brand-orange/20"
+          >
+            {loading ? 'Saving...' : (
+              <>
+                <Save size={24} className="mr-2" />
+                SAVE WORKOUT
+              </>
+            )}
+          </button>
+        </div>
 
         <WorkoutQuickImportModal
           isOpen={isImportModalOpen}

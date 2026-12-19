@@ -1,4 +1,4 @@
-import React, { useState, useEffect, memo } from 'react';
+import React, { useState, useEffect, useRef, memo } from 'react';
 import {
   X,
   CheckCircle2,
@@ -200,6 +200,28 @@ export const WorkoutOverviewModal: React.FC<WorkoutOverviewModalProps> = memo(({
   const [transitionDraftSeconds, setTransitionDraftSeconds] = useState<string>('0');
   const [isEditingGeneralNote, setIsEditingGeneralNote] = useState<boolean>(false);
   const [generalNoteDraft, setGeneralNoteDraft] = useState<string>('');
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const activeExerciseCardRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const container = listContainerRef.current;
+      const activeEl = activeExerciseCardRef.current;
+      if (!container || !activeEl) return;
+      const containerRect = container.getBoundingClientRect();
+      const activeRect = activeEl.getBoundingClientRect();
+      const targetTop =
+        container.scrollTop +
+        (activeRect.top - containerRect.top) -
+        (container.clientHeight - activeRect.height) / 2;
+      container.scrollTo({
+        top: Math.max(0, targetTop),
+        behavior: 'smooth',
+      });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isOpen, currentExerciseIdx]);
 
   if (!isOpen) return null;
 
@@ -390,7 +412,7 @@ export const WorkoutOverviewModal: React.FC<WorkoutOverviewModalProps> = memo(({
           </button>
         </div>
 
-        <div className="space-y-3 max-h-[62vh] overflow-y-auto pr-1">
+        <div ref={listContainerRef} className="space-y-3 max-h-[62vh] overflow-y-auto pr-1">
           {/* Note Generali della Scheda */}
           {isEditingGeneralNote ? (
             <div className="rounded-2xl border border-brand-orange/40 bg-brand-orange/10 p-4 shadow-sm mb-3">
@@ -477,6 +499,7 @@ export const WorkoutOverviewModal: React.FC<WorkoutOverviewModalProps> = memo(({
             return (
               <React.Fragment key={exercise.id}>
                 <div
+                  ref={isCurrentExercise ? activeExerciseCardRef : null}
                   className={`relative overflow-hidden rounded-2xl border p-4 transition-all duration-300 ${isCurrentExercise
                       ? 'border-2 border-brand-orange/80 bg-brand-darkGrey/95 shadow-[0_0_24px_rgba(255,94,0,0.22)] ring-1 ring-brand-orange/40'
                       : isCompleted

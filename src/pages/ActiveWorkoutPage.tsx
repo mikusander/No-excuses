@@ -405,6 +405,8 @@ const ActiveWorkoutPage: React.FC = () => {
   const [isEmomRoundWorkFinished, setIsEmomRoundWorkFinished] = useState(false);
   const emomScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const activeEmomRoundCardRef = useRef<HTMLDivElement | null>(null);
+  const emomDotsContainerRef = useRef<HTMLDivElement | null>(null);
+  const activeEmomDotRef = useRef<HTMLButtonElement | null>(null);
 
   const wasRestingRef = useRef(false);
   const wasEmomActiveRef = useRef(false);
@@ -3206,6 +3208,20 @@ const ActiveWorkoutPage: React.FC = () => {
           block: 'nearest',
         });
       }
+      if (emomDotsContainerRef.current && activeEmomDotRef.current) {
+        const container = emomDotsContainerRef.current;
+        const dot = activeEmomDotRef.current;
+        const containerRect = container.getBoundingClientRect();
+        const dotRect = dot.getBoundingClientRect();
+        const targetLeft =
+          container.scrollLeft +
+          (dotRect.left - containerRect.left) -
+          (container.clientWidth - dotRect.width) / 2;
+        container.scrollTo({
+          left: Math.max(0, targetLeft),
+          behavior: 'smooth',
+        });
+      }
     }, 60);
     return () => window.clearTimeout(timer);
   }, [currentEmomRoundIdx, currentExerciseIdx, workout]);
@@ -5359,7 +5375,9 @@ const ActiveWorkoutPage: React.FC = () => {
                       {isPyramid
                         ? `Step ${currentPyramidStepIdx + 1} di ${currentExercise.pyramid_steps?.length || 1}`
                         : isEmom
-                          ? `Round ${currentEmomRoundIdx + 1} di ${effectiveEmomRounds}`
+                          ? (currentExercise.sets || 1) > 1
+                            ? `Set ${currentSetIdx + 1}/${currentExercise.sets} · Round ${currentEmomRoundIdx + 1}/${effectiveEmomRounds}`
+                            : `Round ${currentEmomRoundIdx + 1} di ${effectiveEmomRounds}`
                           : isCircuit
                             ? `Giro ${currentSetIdx + 1} di ${currentExercise.sets || 1}`
                             : isSuperset
@@ -5419,7 +5437,7 @@ const ActiveWorkoutPage: React.FC = () => {
 
             {/* Timeline Compatta Set / Step / Round / Giri (S1 ✓, S2 🔥, S3, S4) */}
             <div className="my-1 overflow-x-auto no-scrollbar shrink-0">
-              <div className="flex gap-1.5 justify-center items-center py-0.5">
+              <div className="flex gap-1.5 items-center py-0.5 w-max mx-auto">
                 {isPyramid && currentExercise.pyramid_steps ? (
                   currentExercise.pyramid_steps.map((step, sIdx) => {
                     const isCurrent = sIdx === currentPyramidStepIdx;
@@ -5460,7 +5478,7 @@ const ActiveWorkoutPage: React.FC = () => {
                           setCurrentEmomRoundIdx(rIdx);
                           setEmomRoundRemainingWithSync(currentExercise.emom_round_duration || 60);
                         }}
-                        className={`py-1 px-2 rounded-xl border text-center transition-all flex items-center gap-1 font-mono text-xs font-black cursor-pointer active:scale-95 ${
+                        className={`shrink-0 py-1 px-2 rounded-xl border text-center transition-all flex items-center gap-1 font-mono text-xs font-black cursor-pointer active:scale-95 ${
                           isCurrent
                             ? isEmomRoundWorkFinished
                               ? 'bg-emerald-500/25 border-emerald-500 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.5)] ring-1 ring-emerald-500/70'
@@ -5663,7 +5681,9 @@ const ActiveWorkoutPage: React.FC = () => {
                 {isEmom
                   ? (currentEmomRoundIdx < effectiveEmomRounds - 1
                       ? `${emomRoundRemaining}s`
-                      : (currentExercise.transition_rest_seconds ? `${currentExercise.transition_rest_seconds}s` : (nextRecoveryLabel || 'Fine Scheda')))
+                      : currentSetIdx < (currentExercise.sets || 1) - 1
+                        ? formatTime(currentExercise.rest_seconds || 0)
+                        : (currentExercise.transition_rest_seconds ? `${currentExercise.transition_rest_seconds}s` : (nextRecoveryLabel || 'Fine Scheda')))
                   : (nextRecoveryLabel || 'Fine Scheda')}
               </span>
             </div>
@@ -6644,7 +6664,7 @@ const ActiveWorkoutPage: React.FC = () => {
                 const roundDuration = currentExercise.emom_round_duration || 60;
 
                 return (
-                  <div className="w-full flex-1 min-h-0 flex flex-col justify-between items-center">
+                  <div className="w-full max-w-full overflow-hidden flex-1 min-h-0 flex flex-col justify-between items-center">
                     {/* Horizontal Round Timeline Carousel */}
                     <div
                       ref={emomScrollContainerRef}
@@ -6958,31 +6978,40 @@ const ActiveWorkoutPage: React.FC = () => {
 
                     {/* Round Dots Navigation Indicator */}
                     {effectiveEmomRounds > 1 && (
-                      <div className="flex items-center justify-center gap-1.5 py-1 shrink-0">
-                        {Array.from({ length: effectiveEmomRounds }).map((_, dotIdx) => {
-                          const isCurrentDot = dotIdx === currentEmomRoundIdx;
-                          const isCompletedDot = dotIdx < currentEmomRoundIdx;
-                          return (
-                            <button
-                              key={dotIdx}
-                              type="button"
-                              onClick={() => {
-                                void hapticLight();
-                                stopEmomCountdown();
-                                setCurrentEmomRoundIdx(dotIdx);
-                                setEmomRoundRemainingWithSync(currentExercise.emom_round_duration || 60);
-                              }}
-                              className={`transition-all rounded-full cursor-pointer ${
-                                isCurrentDot
-                                  ? 'w-6 h-2 bg-brand-orange shadow-[0_0_8px_rgba(255,94,0,0.6)]'
-                                  : isCompletedDot
-                                    ? 'w-2 h-2 bg-emerald-400/80'
-                                    : 'w-2 h-2 bg-white/20 hover:bg-white/40'
-                              }`}
-                              title={`Vai al round ${dotIdx + 1}`}
-                            />
-                          );
-                        })}
+                      <div
+                        ref={emomDotsContainerRef}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onTouchEnd={(e) => e.stopPropagation()}
+                        className="w-full max-w-full overflow-x-auto no-scrollbar py-1 px-3 shrink-0"
+                        style={{ WebkitOverflowScrolling: 'touch' }}
+                      >
+                        <div className="flex items-center gap-1.5 w-max mx-auto">
+                          {Array.from({ length: effectiveEmomRounds }).map((_, dotIdx) => {
+                            const isCurrentDot = dotIdx === currentEmomRoundIdx;
+                            const isCompletedDot = dotIdx < currentEmomRoundIdx;
+                            return (
+                              <button
+                                key={dotIdx}
+                                ref={isCurrentDot ? activeEmomDotRef : null}
+                                type="button"
+                                onClick={() => {
+                                  void hapticLight();
+                                  stopEmomCountdown();
+                                  setCurrentEmomRoundIdx(dotIdx);
+                                  setEmomRoundRemainingWithSync(currentExercise.emom_round_duration || 60);
+                                }}
+                                className={`shrink-0 transition-all rounded-full cursor-pointer ${
+                                  isCurrentDot
+                                    ? 'w-6 h-2 bg-brand-orange shadow-[0_0_8px_rgba(255,94,0,0.6)]'
+                                    : isCompletedDot
+                                      ? 'w-2 h-2 bg-emerald-400/80'
+                                      : 'w-2 h-2 bg-white/20 hover:bg-white/40'
+                                }`}
+                                title={`Vai al round ${dotIdx + 1}`}
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                   </div>

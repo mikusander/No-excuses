@@ -113,7 +113,7 @@ export function useWorkoutBuilder(initialExercises: ExerciseDraft[] = []) {
     setExercises(prev =>
       prev.map(ex => {
         if (ex.type === 'emom') {
-          return { ...ex, sets, emom_rounds: sets };
+          return { ...ex, sets };
         }
         if (ex.type === 'pyramid') {
           return ex; // In pyramid le serie sono il numero di step
@@ -160,8 +160,8 @@ export function useWorkoutBuilder(initialExercises: ExerciseDraft[] = []) {
             ...ex,
             type: 'emom',
             name: parsed.name,
-            sets: parsed.sets,
-            emom_rounds: parsed.emom_rounds || parsed.sets,
+            sets: Math.max(1, parsed.sets || 1),
+            emom_rounds: parsed.emom_rounds || 10,
             emom_round_duration: parsed.emom_round_duration || 60,
             rest_seconds: parsed.rest_seconds,
             subExercises: (parsed.subExercises || []).map(s => ({

@@ -269,7 +269,8 @@ export const saveExercisesToDb = async (schedaId: number, exercises: SaveExercis
 
     // ── EMOM (Every Minute On the Minute) ───────────────────────────────────
     if (ex.type === 'emom') {
-      const safeEmomRounds = toPositiveInt(ex.emom_rounds ?? ex.sets, 1);
+      const safeEmomSets = toPositiveInt(ex.sets, 1);
+      const safeEmomRounds = toPositiveInt(ex.emom_rounds ?? 10, 1);
       const safeEmomDuration = toPositiveInt(ex.emom_round_duration, 60);
       const restSeconds = toNonNegInt(ex.rest_seconds, 0);
 
@@ -304,7 +305,7 @@ export const saveExercisesToDb = async (schedaId: number, exercises: SaveExercis
           id_scheda: schedaId,
           id_esercizio: idEsercizio,
           ordine: orderCounter,
-          set_num: safeEmomRounds,
+          set_num: safeEmomSets,
           rest_secondi: restSeconds > 0 ? restSeconds : null,
           rest_tra_esercizi: transitionRestToPersist,
           peso_kg: toDbWeight(sub.weight_kg),
