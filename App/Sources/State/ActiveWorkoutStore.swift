@@ -18,6 +18,7 @@ final class ActiveWorkoutStore {
 
     // Stato recupero
     var isResting: Bool = false
+    var isRestPaused: Bool = false
     var restEndDate: Date?
     var restRemainingSeconds: Int = 0
     var restTotalSeconds: Int = 0
@@ -93,7 +94,7 @@ final class ActiveWorkoutStore {
         startOrUpdateLiveActivity(forceStart: true)
         persistCheckpoint(force: true)
         if let first = currentExercise {
-            WorkoutVoiceCoach.shared.announceExerciseStart(first, setIndex: 0)
+            WorkoutVoiceCoach.shared.announceSetCue(exercise: first, setIndex: 0, delay: 0.25)
         }
     }
 
@@ -337,34 +338,34 @@ final class ActiveWorkoutStore {
         }
     }
 
-    var upcomingRestPreview: (title: String, subtitle: String) {
+    var upcomingRestPreview: (title: String, subtitle: String, weightKg: Double?) {
         guard let ex = currentExercise else {
-            return ("Allenamento", "")
+            return ("Allenamento", "", nil)
         }
         if pendingExerciseAdvance {
             let nextIdx = currentExerciseIndex + 1
             if scheda.exercises.indices.contains(nextIdx) {
                 let nextEx = scheda.exercises[nextIdx]
-                return (nextEx.name, nextEx.summaryLine)
+                return (nextEx.name, nextEx.summaryLine, nextEx.weightKg)
             }
-            return ("Fine Allenamento", "Ultimo passo")
+            return ("Fine Allenamento", "Ultimo passo", nil)
         }
         if ex.type == .pyramid, pendingPyramidAdvance {
             let nextStepIdx = currentPyramidStepIndex + 1
             let step = ex.pyramidSteps?[safe: nextStepIdx]
             let reps = step.map { isMaxTarget($0.reps) ? "MAX reps" : "\($0.reps) reps" } ?? ""
-            return (ex.name, "Step \(nextStepIdx + 1) di \(ex.pyramidSteps?.count ?? 1) · \(reps)")
+            return (ex.name, "Step \(nextStepIdx + 1) di \(ex.pyramidSteps?.count ?? 1) · \(reps)", step?.weightKg ?? ex.weightKg)
         }
         if ex.type == .emom {
-            return (ex.name, "Set \(currentSetIndex + 2)/\(ex.sets) · Round 1/\(ex.effectiveEmomRounds)")
+            return (ex.name, "Set \(currentSetIndex + 2)/\(ex.sets) · Round 1/\(ex.effectiveEmomRounds)", ex.weightKg)
         }
         if ex.type == .circuit {
-            return (ex.name, "Giro \(currentSetIndex + 2) di \(ex.sets)")
+            return (ex.name, "Giro \(currentSetIndex + 2) di \(ex.sets)", ex.weightKg)
         }
         if ex.type == .superset {
-            return (ex.name, "Round \(currentSetIndex + 2) di \(ex.sets)")
+            return (ex.name, "Round \(currentSetIndex + 2) di \(ex.sets)", ex.weightKg)
         }
-        return (ex.name, "Set \(currentSetIndex + 2) di \(ex.sets)")
+        return (ex.name, "Set \(currentSetIndex + 2) di \(ex.sets)", ex.weightKg)
     }
 
     var isCurrentTargetDurationBased: Bool {
@@ -425,7 +426,7 @@ final class ActiveWorkoutStore {
         }
 
         // 1. Recupero
-        if isResting, let end = restEndDate {
+        if isResting, !isRestPaused, let end = restEndDate {
             let rem = remainingSeconds(until: end)
             if rem != restRemainingSeconds {
                 restRemainingSeconds = rem
@@ -436,12 +437,12 @@ final class ActiveWorkoutStore {
             }
             if restTotalSeconds >= 30 && rem == 10 && !didAnnounceTenSecondsLeft {
                 didAnnounceTenSecondsLeft = true
-                WorkoutVoiceCoach.shared.announceRestTenSecondsLeft()
+                WorkoutVoiceCoach.shared.speakCue("Dieci secondi alla ripartenza.")
             }
             if rem <= 0 {
                 lastRestBeepSecond = nil
                 WorkoutAudioManager.shared.playTimerFinishedBeep()
-                finishRestAndAdvance()
+                finishRestAndAdvance(afterBeep: true)
             }
         }
 
@@ -516,10 +517,7 @@ final class ActiveWorkoutStore {
                 fireDate: end,
                 identifier: WorkoutNotificationManager.emomIdentifier
             )
-            WorkoutVoiceCoach.shared.announceEmomRound(
-                roundIndex: currentEmomRoundIndex,
-                totalRounds: ex.effectiveEmomRounds
-            )
+            WorkoutVoiceCoach.shared.announceEmomNextRound(delay: 0.45)
             startOrUpdateLiveActivity()
             persistCheckpoint(force: true)
         } else {
@@ -729,6 +727,7 @@ final class ActiveWorkoutStore {
         stopEmomTimer()
         stopIsometryTimer()
         isResting = true
+        isRestPaused = false
         restTotalSeconds = safe
         restRemainingSeconds = safe
         lastRestBeepSecond = nil
@@ -742,7 +741,40 @@ final class ActiveWorkoutStore {
             fireDate: end,
             identifier: WorkoutNotificationManager.restIdentifier
         )
-        WorkoutVoiceCoach.shared.announceRestStart(seconds: safe)
+        WorkoutVoiceCoach.shared.announceRest(
+            durationSeconds: safe,
+            nextTitle: preview.title,
+            nextWeightKg: preview.weightKg,
+            delay: 0.1
+        )
+        startOrUpdateLiveActivity()
+        persistCheckpoint(force: true)
+    }
+
+    func toggleRestPause() {
+        guard isResting else { return }
+        Haptics.light()
+        if isRestPaused {
+            isRestPaused = false
+            let secs = max(1, restRemainingSeconds)
+            let end = Date().addingTimeInterval(TimeInterval(secs))
+            restEndDate = end
+            let preview = upcomingRestPreview
+            WorkoutNotificationManager.shared.scheduleTimerNotification(
+                title: "Recupero terminato",
+                body: "Prossimo: \(preview.title) \(preview.subtitle)",
+                fireDate: end,
+                identifier: WorkoutNotificationManager.restIdentifier
+            )
+        } else {
+            if let end = restEndDate {
+                restRemainingSeconds = remainingSeconds(until: end)
+            }
+            restEndDate = nil
+            isRestPaused = true
+            lastRestBeepSecond = nil
+            WorkoutNotificationManager.shared.cancelTimerNotification(identifier: WorkoutNotificationManager.restIdentifier)
+        }
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
     }
@@ -753,27 +785,30 @@ final class ActiveWorkoutStore {
         let nextRemaining = max(1, restRemainingSeconds + deltaSeconds)
         restRemainingSeconds = nextRemaining
         restTotalSeconds = max(restTotalSeconds, nextRemaining)
-        let end = Date().addingTimeInterval(TimeInterval(nextRemaining))
-        restEndDate = end
-        lastRestBeepSecond = nil
-        let preview = upcomingRestPreview
-        WorkoutNotificationManager.shared.scheduleTimerNotification(
-            title: "Recupero terminato",
-            body: "Prossimo: \(preview.title) \(preview.subtitle)",
-            fireDate: end,
-            identifier: WorkoutNotificationManager.restIdentifier
-        )
+        if !isRestPaused {
+            let end = Date().addingTimeInterval(TimeInterval(nextRemaining))
+            restEndDate = end
+            lastRestBeepSecond = nil
+            let preview = upcomingRestPreview
+            WorkoutNotificationManager.shared.scheduleTimerNotification(
+                title: "Recupero terminato",
+                body: "Prossimo: \(preview.title) \(preview.subtitle)",
+                fireDate: end,
+                identifier: WorkoutNotificationManager.restIdentifier
+            )
+        }
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
     }
 
     func skipRest() {
         stopRest()
-        finishRestAndAdvance()
+        finishRestAndAdvance(afterBeep: false)
     }
 
     private func stopRest() {
         isResting = false
+        isRestPaused = false
         restEndDate = nil
         restRemainingSeconds = 0
         restTotalSeconds = 0
@@ -781,15 +816,16 @@ final class ActiveWorkoutStore {
         WorkoutNotificationManager.shared.cancelTimerNotification(identifier: WorkoutNotificationManager.restIdentifier)
     }
 
-    private func finishRestAndAdvance() {
+    private func finishRestAndAdvance(afterBeep: Bool = false) {
         stopRest()
+        let speechDelay: TimeInterval = afterBeep ? 0.55 : 0.12
 
         if pendingExerciseAdvance {
             pendingExerciseAdvance = false
             if isLastExercise {
                 Task { await finishWorkoutNow() }
             } else {
-                advanceToExercise(index: currentExerciseIndex + 1)
+                advanceToExercise(index: currentExerciseIndex + 1, speechDelay: speechDelay)
             }
             return
         }
@@ -799,6 +835,12 @@ final class ActiveWorkoutStore {
             currentPyramidStepIndex = min(max(0, (ex.pyramidSteps?.count ?? 1) - 1), currentPyramidStepIndex + 1)
             startOrUpdateLiveActivity()
             persistCheckpoint(force: true)
+            WorkoutVoiceCoach.shared.announceSetCue(
+                exercise: ex,
+                setIndex: currentSetIndex,
+                pyramidStepIndex: currentPyramidStepIndex,
+                delay: speechDelay
+            )
             return
         }
 
@@ -812,13 +854,22 @@ final class ActiveWorkoutStore {
             } else if ex.type == .circuit {
                 resetCircuitStopwatch()
             }
-        }
-        resetIsometryStopwatch()
-        configureIsometryForCurrentTarget()
-        startOrUpdateLiveActivity()
-        persistCheckpoint(force: true)
-        if let ex = currentExercise {
-            WorkoutVoiceCoach.shared.announceRestFinished(nextTitle: ex.name)
+            resetIsometryStopwatch()
+            configureIsometryForCurrentTarget()
+            startOrUpdateLiveActivity()
+            persistCheckpoint(force: true)
+            WorkoutVoiceCoach.shared.announceSetCue(
+                exercise: ex,
+                setIndex: currentSetIndex,
+                pyramidStepIndex: currentPyramidStepIndex,
+                emomRoundIndex: currentEmomRoundIndex,
+                delay: speechDelay
+            )
+        } else {
+            resetIsometryStopwatch()
+            configureIsometryForCurrentTarget()
+            startOrUpdateLiveActivity()
+            persistCheckpoint(force: true)
         }
     }
 
@@ -842,10 +893,7 @@ final class ActiveWorkoutStore {
                 fireDate: end,
                 identifier: WorkoutNotificationManager.emomIdentifier
             )
-            WorkoutVoiceCoach.shared.announceEmomRound(
-                roundIndex: currentEmomRoundIndex,
-                totalRounds: ex.effectiveEmomRounds
-            )
+            WorkoutVoiceCoach.shared.announceEmomNextRound(delay: 0.45)
             startOrUpdateLiveActivity()
             persistCheckpoint(force: true)
         }
@@ -946,9 +994,6 @@ final class ActiveWorkoutStore {
         configureIsometryForCurrentTarget()
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
-        if let ex = currentExercise {
-            WorkoutVoiceCoach.shared.announceRestFinished(nextTitle: ex.name)
-        }
     }
 
     private func stopIsometryTimer() {
@@ -1023,7 +1068,7 @@ final class ActiveWorkoutStore {
         advanceToExercise(index: index)
     }
 
-    private func advanceToExercise(index: Int) {
+    private func advanceToExercise(index: Int, speechDelay: TimeInterval = 0.12) {
         stopRest()
         stopEmomTimer()
         stopIsometryTimer()
@@ -1044,7 +1089,7 @@ final class ActiveWorkoutStore {
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
         if let ex = currentExercise {
-            WorkoutVoiceCoach.shared.announceExerciseStart(ex, setIndex: 0)
+            WorkoutVoiceCoach.shared.announceSetCue(exercise: ex, setIndex: 0, delay: speechDelay)
         }
     }
 

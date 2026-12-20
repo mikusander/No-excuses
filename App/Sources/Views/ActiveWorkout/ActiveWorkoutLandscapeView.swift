@@ -10,71 +10,64 @@ struct ActiveWorkoutLandscapeView: View {
     let onInstructionTap: () -> Void
 
     @State private var audioManager = WorkoutAudioManager.shared
-    @State private var voiceCoach = WorkoutVoiceCoach.shared
 
     var body: some View {
         VStack(spacing: 8) {
-            // Top Bar Compatta
-            HStack(spacing: 10) {
-                Button(action: onExitTap) {
-                    Label("Esci", systemImage: "xmark")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(AppTheme.card, in: Capsule())
-                }
-
-                Button(action: onOverviewTap) {
-                    HStack(spacing: 5) {
-                        Circle().fill(AppTheme.accent).frame(width: 6, height: 6)
-                        Text("\(store.currentExerciseIndex + 1) di \(max(1, store.scheda.exercises.count))")
-                            .font(.caption.monospacedDigit().weight(.bold))
-                        Image(systemName: "list.bullet").font(.caption2)
+            // Top Bar Compatta Liquid Glass
+            LiquidGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button(action: onExitTap) {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .liquidGlassCircle()
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(AppTheme.card, in: Capsule())
-                }
+                    .buttonStyle(.plain)
 
-                Spacer()
+                    Button(action: onOverviewTap) {
+                        HStack(spacing: 5) {
+                            Text("\(store.currentExerciseIndex + 1) / \(max(1, store.scheda.exercises.count))")
+                                .font(.caption.monospacedDigit().weight(.bold))
+                            Image(systemName: "list.bullet").font(.caption2)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .liquidGlassPill()
+                    }
+                    .buttonStyle(.plain)
 
-                Label(formatDuration(store.workoutElapsedSeconds), systemImage: "clock")
-                    .font(.caption.monospacedDigit().weight(.bold))
-                    .foregroundStyle(AppTheme.subtleText)
+                    Spacer()
 
-                Button {
-                    voiceCoach.isVoiceCoachEnabled.toggle()
-                    Haptics.light()
-                } label: {
-                    Image(systemName: voiceCoach.isVoiceCoachEnabled ? "waveform.circle.fill" : "waveform.circle")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(voiceCoach.isVoiceCoachEnabled ? AppTheme.accent : AppTheme.subtleText)
-                        .frame(width: 30, height: 30)
-                        .background(AppTheme.card, in: Circle())
-                }
+                    Text(formatDuration(store.workoutElapsedSeconds))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(AppTheme.subtleText)
 
-                Button {
-                    voiceCommands.toggleListening()
-                    Haptics.light()
-                } label: {
-                    Image(systemName: voiceCommands.isListening ? "mic.fill" : "mic.slash.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(voiceCommands.isListening ? .red : AppTheme.subtleText)
-                        .frame(width: 30, height: 30)
-                        .background(AppTheme.card, in: Circle())
-                }
+                    HStack(spacing: 2) {
+                        Button {
+                            audioManager.cycleAudioMode()
+                        } label: {
+                            Image(systemName: audioManager.audioMode.systemImage)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(audioManager.audioMode == .disabled ? AppTheme.subtleText : AppTheme.accent)
+                                .frame(width: 30, height: 32)
+                        }
+                        .buttonStyle(.plain)
 
-                Button {
-                    audioManager.isAudioEnabled.toggle()
-                    Haptics.light()
-                } label: {
-                    Image(systemName: audioManager.isAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(audioManager.isAudioEnabled ? AppTheme.accent : AppTheme.subtleText)
-                        .frame(width: 30, height: 30)
-                        .background(AppTheme.card, in: Circle())
+                        Button {
+                            voiceCommands.toggleListening()
+                            Haptics.light()
+                        } label: {
+                            Image(systemName: voiceCommands.isListening ? "mic.fill" : "mic.slash")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(voiceCommands.isListening ? .red : AppTheme.subtleText)
+                                .frame(width: 30, height: 32)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 4)
+                    .liquidGlassPill()
                 }
             }
             .padding(.horizontal, 14)
@@ -189,26 +182,28 @@ struct ActiveWorkoutLandscapeView: View {
                     Spacer()
 
                     if store.isResting {
-                        Text("RECUPERO")
-                            .font(.caption.weight(.black))
-                            .tracking(1.4)
-                            .foregroundStyle(AppTheme.accent)
+                        Text(store.isRestPaused ? "In pausa" : "Recupero")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(store.isRestPaused ? AppTheme.subtleText : AppTheme.accent)
                         Text(formatDuration(store.restRemainingSeconds))
                             .font(.system(size: 72, weight: .black, design: .monospaced))
                             .foregroundStyle(.white)
-                        HStack(spacing: 12) {
-                            Button("-15s") { store.adjustRest(deltaSeconds: -15) }
-                                .font(.caption.monospacedDigit().weight(.black))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(AppTheme.secondarySurface, in: Capsule())
-                                .foregroundStyle(.white)
-                            Button("+15s") { store.adjustRest(deltaSeconds: 15) }
-                                .font(.caption.monospacedDigit().weight(.black))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(AppTheme.secondarySurface, in: Capsule())
-                                .foregroundStyle(.white)
+                        LiquidGlassContainer(spacing: 10) {
+                            HStack(spacing: 10) {
+                                Button("-15s") { store.adjustRest(deltaSeconds: -15) }
+                                    .font(.caption.monospacedDigit().weight(.bold))
+                                    .appleSecondaryButtonStyle()
+                                Button {
+                                    store.toggleRestPause()
+                                } label: {
+                                    Image(systemName: store.isRestPaused ? "play.fill" : "pause.fill")
+                                        .font(.caption.weight(.bold))
+                                }
+                                .appleSecondaryButtonStyle()
+                                Button("+15s") { store.adjustRest(deltaSeconds: 15) }
+                                    .font(.caption.monospacedDigit().weight(.bold))
+                                    .appleSecondaryButtonStyle()
+                            }
                         }
                     } else if let ex = store.currentExercise {
                         heroDisplay(ex)
@@ -216,32 +211,35 @@ struct ActiveWorkoutLandscapeView: View {
 
                     Spacer()
 
-                    HStack(spacing: 10) {
-                        Button(action: onNoteTap) {
-                            Image(systemName: "doc.text.fill")
-                                .foregroundStyle(store.hasNote(at: store.currentExerciseIndex) ? AppTheme.accent : .white)
-                                .frame(width: 48, height: 48)
-                                .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-
-                        if store.canUseRepCounter {
-                            Button(action: onRepCounterTap) {
-                                Image(systemName: "figure.strengthtraining.traditional")
-                                    .foregroundStyle(AppTheme.accentLight)
-                                    .frame(width: 48, height: 48)
-                                    .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    LiquidGlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button(action: onNoteTap) {
+                                Image(systemName: "note.text")
+                                    .foregroundStyle(store.hasNote(at: store.currentExerciseIndex) ? AppTheme.accent : .white)
+                                    .frame(width: 44, height: 44)
+                                    .liquidGlassCircle(tint: store.hasNote(at: store.currentExerciseIndex) ? AppTheme.accent : nil)
                             }
-                        }
+                            .buttonStyle(.plain)
 
-                        Button {
-                            store.completePrimaryAction()
-                        } label: {
-                            Text(store.primaryButtonTitle.uppercased())
-                                .font(.subheadline.weight(.black))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 48)
-                                .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .foregroundStyle(.black)
+                            if store.canUseRepCounter {
+                                Button(action: onRepCounterTap) {
+                                    Image(systemName: "figure.strengthtraining.traditional")
+                                        .foregroundStyle(.white)
+                                        .frame(width: 44, height: 44)
+                                        .liquidGlassCircle()
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            Button {
+                                store.completePrimaryAction()
+                            } label: {
+                                Text(store.primaryButtonTitle)
+                                    .font(.subheadline.weight(.bold))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 32)
+                            }
+                            .applePrimaryButtonStyle()
                         }
                     }
                 }

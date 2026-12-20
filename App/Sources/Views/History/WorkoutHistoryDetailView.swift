@@ -58,14 +58,12 @@ struct WorkoutHistoryDetailView: View {
                         Label("Ripeti Allenamento", systemImage: "play.fill")
                             .font(.headline.weight(.bold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 15)
-                            .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .foregroundStyle(.black)
+                            .frame(height: 36)
                     }
+                    .applePrimaryButtonStyle()
                     .disabled(run.exercisesSnapshot.isEmpty)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(.ultraThinMaterial)
+                    .padding(.vertical, 10)
                 }
                 .navigationTitle("Dettaglio Sessione")
                 .navigationBarTitleDisplayMode(.inline)
@@ -301,12 +299,14 @@ struct WorkoutHistoryDetailView: View {
 
                 Spacer()
 
-                Text(exercise.type.badgeName)
-                    .font(.caption2.weight(.black))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(AppTheme.secondarySurface, in: Capsule())
-                    .foregroundStyle(.white.opacity(0.85))
+                if exercise.type != .reps {
+                    Text(exercise.type.badgeName)
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(AppTheme.secondarySurface, in: Capsule())
+                        .foregroundStyle(.white.opacity(0.85))
+                }
             }
 
             // Carico e istruzioni

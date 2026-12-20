@@ -7,7 +7,7 @@ enum AppTheme {
     static let secondarySurface = Color(hex: 0x2C2C2E)
     static let accent = Color(hex: 0xFF5E00)
     static let accentLight = Color(hex: 0xFF7724)
-    static let cardBorder = Color.white.opacity(0.10)
+    static let cardBorder = Color.white.opacity(0.08)
     static let subtleText = Color(hex: 0x8E8E93)
 }
 
@@ -36,6 +36,8 @@ extension Color {
     }
 }
 
+// MARK: - Card Style
+
 struct FitnessCardModifier: ViewModifier {
     var cornerRadius: CGFloat = 24
     var backgroundColor: Color = AppTheme.card
@@ -49,8 +51,85 @@ struct FitnessCardModifier: ViewModifier {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: 1)
+                    .strokeBorder(borderColor, lineWidth: 0.75)
             )
+    }
+}
+
+// MARK: - Apple Liquid Glass (iOS 26+ con fallback iOS 18)
+
+struct LiquidGlassContainer<Content: View>: View {
+    var spacing: CGFloat = 10
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+}
+
+private struct LiquidGlassShapeModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(resolvedGlass(), in: shape)
+        } else {
+            content
+                .background(tint?.opacity(0.18) ?? Color.clear, in: shape)
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(
+                    shape.strokeBorder(
+                        tint?.opacity(0.45) ?? Color.white.opacity(0.14),
+                        lineWidth: 0.75
+                    )
+                )
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func resolvedGlass() -> Glass {
+        let base: Glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+        return interactive ? base.interactive() : base
+    }
+}
+
+private struct ApplePrimaryButtonModifier: ViewModifier {
+    var tint: Color = AppTheme.accent
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .buttonStyle(.glassProminent)
+                .tint(tint)
+                .controlSize(.large)
+        } else {
+            content
+                .buttonStyle(.borderedProminent)
+                .tint(tint)
+                .controlSize(.large)
+        }
+    }
+}
+
+private struct AppleSecondaryButtonModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .buttonStyle(.glass)
+                .controlSize(.large)
+        } else {
+            content
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+        }
     }
 }
 
@@ -68,7 +147,39 @@ extension View {
             )
         )
     }
+
+    func liquidGlassPill(tint: Color? = nil, interactive: Bool = true) -> some View {
+        modifier(LiquidGlassShapeModifier(shape: Capsule(), tint: tint, interactive: interactive))
+    }
+
+    func liquidGlassCircle(tint: Color? = nil, interactive: Bool = true) -> some View {
+        modifier(LiquidGlassShapeModifier(shape: Circle(), tint: tint, interactive: interactive))
+    }
+
+    func liquidGlassSurface(
+        cornerRadius: CGFloat = 22,
+        tint: Color? = nil,
+        interactive: Bool = false
+    ) -> some View {
+        modifier(
+            LiquidGlassShapeModifier(
+                shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+                tint: tint,
+                interactive: interactive
+            )
+        )
+    }
+
+    func applePrimaryButtonStyle(tint: Color = AppTheme.accent) -> some View {
+        modifier(ApplePrimaryButtonModifier(tint: tint))
+    }
+
+    func appleSecondaryButtonStyle() -> some View {
+        modifier(AppleSecondaryButtonModifier())
+    }
 }
+
+// MARK: - Haptics
 
 @MainActor
 enum Haptics {

@@ -106,18 +106,13 @@ struct SmartImportSheet: View {
                         )
                         .font(.headline.weight(.bold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 15)
-                        .background(
-                            selectedExercises.isEmpty ? AppTheme.secondarySurface : AppTheme.accent,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
-                        .foregroundStyle(selectedExercises.isEmpty ? AppTheme.subtleText : .black)
+                        .frame(height: 36)
                     }
+                    .applePrimaryButtonStyle(tint: selectedExercises.isEmpty ? AppTheme.secondarySurface : AppTheme.accent)
                     .disabled(selectedExercises.isEmpty || isProcessingOCR)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(.ultraThinMaterial)
+                .padding(.vertical, 10)
             }
             .onChange(of: selectedPhotoItem) { _, item in
                 guard let item else { return }

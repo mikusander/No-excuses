@@ -6,7 +6,7 @@ Questo branch ospita la riscrittura **100% nativa iOS (Swift / SwiftUI, iOS 18+)
 
 ## Architettura & Struttura
 
-- **`project.yml`** (XcodeGen): definisce i target `NoExcuses` (`com.noexcuses.workout`) e `NoExcusesWidgets` (`com.noexcuses.workout.widgets`), dipendenza SwiftPM `supabase-swift`, App Group `group.com.noexcuses.workout` e Deployment Target `iOS 18.0`.
+- **`project.yml`** (XcodeGen): definisce i target `NoExcuses` (`com.noexcuses.workout`) e `NoExcusesWidgets` (`com.noexcuses.workout.widgets`), dipendenza SwiftPM `supabase-swift`, App Group `group.com.noexcuses.workout`, Xcode `26.0` (Liquid Glass nativo iOS 26+) e Deployment Target `iOS 18.0`.
 - **`Config/`**: `Base.xcconfig` e `Secrets.xcconfig.example` (copiare in `Config/Secrets.xcconfig` in locale; ignorato da Git). In CI viene generato da `SUPABASE_URL` e `SUPABASE_ANON_KEY` nei GitHub Secrets.
 - **`Shared/`**: modelli `Codable` / `Sendable` (`Exercise`, `Scheda`, `WorkoutFolder`, `SharedWidgetSnapshot`, `WorkoutActivityAttributes`, `HistoryModels`) e `AppGroupStore` (persistenza JSON atomica condivisa tra app e Widget Extension).
 - **`App/Sources/`**:
@@ -14,7 +14,7 @@ Questo branch ospita la riscrittura **100% nativa iOS (Swift / SwiftUI, iOS 18+)
   - `Services/`: `WorkoutAudioManager` (`AVAudioSession` ducking), `WorkoutNotificationManager` (`beep.wav` background), `WorkoutLiveActivityManager` (`ActivityKit`), `NetworkMonitor` (`NWPathMonitor`), `SmartWorkoutParser`, `WorkoutOCRService` (`Vision`), `WorkoutVoiceCoach` (`AVSpeechSynthesizer`), `WorkoutVoiceCommandManager` (`Speech`), `RepCounterService` (`Vision` Pose + `CoreMotion`).
   - `DesignSystem/`: `Theme.swift` (OLED Black `#000000`, card `#1C1C1E`, superfici `#2C2C2E`, accento `#FF5E00`, `Haptics`).
   - `State/`: `AuthStore`, `HomeStore`, `SchedeStore`, `ActiveWorkoutStore`, `HistoryStore` (`@MainActor @Observable`).
-  - `Views/`: UI 100% italiana in stile Apple Fitness (`AuthView`, `MainTabView`, `HomeView`, `MonthlyCalendarSheet`, `SchedeListView`, `SchedaPreviewSheet`, `QuickEditExerciseSheet`, `SettingsView`, `ActiveWorkout/`, `Editor/`, `History/`).
+  - `Views/`: UI 100% italiana in stile Apple Fitness con Liquid Glass nativo iOS 26+ (`AuthView`, `MainTabView`, `HomeView`, `FreeModeView`, `MonthlyCalendarSheet`, `SchedeListView`, `SchedaPreviewSheet`, `QuickEditExerciseSheet`, `SettingsView`, `ActiveWorkout/`, `Editor/`, `History/`).
 - **`Widgets/`**: `NoExcusesWidgetsBundle` con `StreakWidget` (Home/Lock Screen) e `WorkoutLiveActivityWidget` (Lock Screen + Dynamic Island).
 - **`docs/database-schema.sql`**: riferimento completo dello schema Postgres/Supabase condiviso con la web app.
 
@@ -27,7 +27,7 @@ xcodegen generate
 xcodebuild -project NoExcuses.xcodeproj -scheme NoExcuses -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-- Il workflow `.github/workflows/build-ios.yml` compila ad ogni push su `ios-native` su `macos-15` generando l'artifact `NoExcuses-Native-iOS-IPA` (`NoExcuses.ipa`).
+- Il workflow `.github/workflows/build-ios.yml` compila ad ogni push su `ios-native` su `macos-26` (Xcode 26 + iOS 26 SDK) generando l'artifact `NoExcuses-Native-iOS-IPA` (`NoExcuses.ipa`).
 - **Nota sicurezza**: non committare mai `Config/Secrets.xcconfig`, `.env`, `NoExcuses.xcodeproj/` o `.notes-sync.local/`.
 
 ---

@@ -151,34 +151,34 @@ struct RepCounterSheet: View {
                     Spacer(minLength: 0)
 
                     // CTA in basso
-                    HStack(spacing: 10) {
-                        Button {
-                            if service.isRunning {
-                                service.stop()
-                            } else {
-                                service.start()
+                    LiquidGlassContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Button {
+                                if service.isRunning {
+                                    service.stop()
+                                } else {
+                                    service.start()
+                                }
+                            } label: {
+                                Label(service.isRunning ? "Pausa" : "Avvia", systemImage: service.isRunning ? "pause.fill" : "play.fill")
+                                    .font(.headline.weight(.bold))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 36)
                             }
-                        } label: {
-                            Label(service.isRunning ? "Pausa" : "Avvia", systemImage: service.isRunning ? "pause.fill" : "play.fill")
-                                .font(.headline.weight(.bold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .foregroundStyle(.white)
-                        }
+                            .appleSecondaryButtonStyle()
 
-                        Button {
-                            let finalReps = service.repCount
-                            service.stop()
-                            onConfirm(finalReps)
-                            dismiss()
-                        } label: {
-                            Label("Conferma Set", systemImage: "checkmark.circle.fill")
-                                .font(.headline.weight(.bold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .foregroundStyle(.black)
+                            Button {
+                                let finalReps = service.repCount
+                                service.stop()
+                                onConfirm(finalReps)
+                                dismiss()
+                            } label: {
+                                Label("Conferma Set", systemImage: "checkmark.circle.fill")
+                                    .font(.headline.weight(.bold))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 36)
+                            }
+                            .applePrimaryButtonStyle()
                         }
                     }
                     .padding(.horizontal, 16)

@@ -1,4 +1,5 @@
 import SwiftUI
+import Supabase
 
 struct SettingsView: View {
     let userId: String
@@ -10,9 +11,16 @@ struct SettingsView: View {
     @Environment(WorkoutSyncManager.self) private var syncManager
     @Environment(NetworkMonitor.self) private var networkMonitor
 
-    @State private var syncFeedback: String?
     @State private var audioManager = WorkoutAudioManager.shared
     @State private var voiceCoach = WorkoutVoiceCoach.shared
+    @State private var notificationManager = WorkoutNotificationManager.shared
+
+    @State private var isEditingName = false
+    @State private var nameDraft = ""
+    @State private var isSavingName = false
+    @State private var nameFeedback: String?
+    @State private var notificationWarning: String?
+    @State private var syncFeedback: String?
 
     var body: some View {
         NavigationStack {
@@ -20,6 +28,7 @@ struct SettingsView: View {
                 AppTheme.background.ignoresSafeArea()
 
                 List {
+                    // Account & Nome Utente
                     Section("Account") {
                         HStack(spacing: 14) {
                             ZStack {
@@ -30,48 +39,157 @@ struct SettingsView: View {
                                     .font(.title3.weight(.black))
                                     .foregroundStyle(AppTheme.accent)
                             }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(authStore.displayName)
-                                    .font(.headline)
-                                    .foregroundStyle(.white)
-                                if let email = authStore.email {
-                                    Text(email)
-                                        .font(.caption)
+                            if isEditingName {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    TextField("Nome atleta", text: $nameDraft)
+                                        .textInputAutocapitalization(.words)
+                                        .foregroundStyle(.white)
+                                    HStack(spacing: 10) {
+                                        Button("Annulla") {
+                                            isEditingName = false
+                                            nameFeedback = nil
+                                        }
+                                        .font(.caption.weight(.semibold))
                                         .foregroundStyle(AppTheme.subtleText)
+                                        Button(isSavingName ? "Salvataggio..." : "Salva") {
+                                            Task { await saveUsername() }
+                                        }
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(AppTheme.accent)
+                                        .disabled(isSavingName)
+                                    }
                                 }
+                            } else {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(authStore.displayName)
+                                        .font(.headline)
+                                        .foregroundStyle(.white)
+                                    if let email = authStore.email {
+                                        Text(email)
+                                            .font(.caption)
+                                            .foregroundStyle(AppTheme.subtleText)
+                                    }
+                                }
+                                Spacer()
+                                Button {
+                                    nameDraft = authStore.displayName
+                                    nameFeedback = nil
+                                    isEditingName = true
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .foregroundStyle(AppTheme.accent)
+                                        .padding(8)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.vertical, 4)
+
+                        if let nameFeedback {
+                            Text(nameFeedback)
+                                .font(.caption)
+                                .foregroundStyle(nameFeedback.contains("Errore") ? .red : .green)
+                        }
                     }
                     .listRowBackground(AppTheme.card)
 
-                    Section("Allenamento & Audio") {
-                        Toggle("Audio e Beep Timer (con ducking)", isOn: $audioManager.isAudioEnabled)
-                        Toggle("Coach Vocale (Sintesi Vocale IT)", isOn: $voiceCoach.isVoiceCoachEnabled)
-                        if voiceCoach.isVoiceCoachEnabled {
-                            Picker("Velocità voce", selection: $voiceCoach.speechRate) {
-                                Text("Lenta").tag(Float(0.44))
-                                Text("Normale").tag(Float(0.50))
-                                Text("Rapida").tag(Float(0.57))
-                            }
-                            .pickerStyle(.segmented)
-
+                    // Audio a 3 Modalità (identico alla web app!)
+                    Section {
+                        ForEach(AudioMode.allCases) { mode in
+                            let isSelected = audioManager.audioMode == mode
                             Button {
-                                voiceCoach.testVoice()
+                                Haptics.medium()
+                                Task {
+                                    await audioManager.saveAudioModeToCloud(mode, userId: userId)
+                                }
                             } label: {
-                                Label("Prova voce", systemImage: "waveform")
+                                HStack(spacing: 12) {
+                                    Image(systemName: mode.systemImage)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(isSelected ? AppTheme.accent : AppTheme.subtleText)
+                                        .frame(width: 28)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(mode.title)
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(.white)
+                                        Text(mode.description)
+                                            .font(.caption)
+                                            .foregroundStyle(AppTheme.subtleText)
+                                    }
+
+                                    Spacer()
+
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(AppTheme.accent)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if audioManager.audioMode == .full {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Velocità voce")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.subtleText)
+                                Picker("Velocità voce", selection: $voiceCoach.speechRate) {
+                                    Text("Lenta").tag(Float(0.44))
+                                    Text("Normale").tag(Float(0.50))
+                                    Text("Rapida").tag(Float(0.56))
+                                }
+                                .pickerStyle(.segmented)
+                            }
+                            .padding(.vertical, 2)
+                        }
+
+                        Button {
+                            audioManager.testAudio()
+                        } label: {
+                            Label("Testa Audio", systemImage: "play.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(AppTheme.accent)
+                        }
+                    } header: {
+                        Text("Audio & Guida Vocale")
+                    }
+                    .listRowBackground(AppTheme.card)
+
+                    // Notifiche iPhone
+                    Section("Notifiche iPhone") {
+                        Toggle(isOn: Binding(
+                            get: { notificationManager.isNotificationsEnabled },
+                            set: { newValue in
+                                Task { await updateNotifications(enabled: newValue) }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Avvisi fine recupero")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Text("Suono hardware anche a schermo bloccato")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.subtleText)
                             }
                         }
-                        LabeledContent("Connessione", value: networkMonitor.connectionLabel)
+
+                        if let notificationWarning {
+                            Text(notificationWarning)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
                     }
                     .listRowBackground(AppTheme.card)
 
+                    // Sincronizzazione Offline
                     Section("Sincronizzazione Offline") {
-                        LabeledContent("Schede in cache", value: "\(schedeStore.schede.count)")
-                        LabeledContent("Cartelle sincronizzate", value: "\(schedeStore.folders.count)")
-                        LabeledContent("Allenamenti in cache", value: "\(max(homeStore.recentRuns.count, historyStore.runs.count))")
-                        LabeledContent("Allenamenti in coda", value: "\(syncManager.pendingWorkoutsCount)")
-                        LabeledContent("Modifiche schede in coda", value: "\(syncManager.pendingSchedeMutationsCount)")
+                        LabeledContent("Connessione", value: networkMonitor.connectionLabel)
+                        LabeledContent("Schede / Sessioni in cache", value: "\(schedeStore.schede.count) / \(max(homeStore.recentRuns.count, historyStore.runs.count))")
+                        if syncManager.totalPendingCount > 0 {
+                            LabeledContent("In coda offline", value: "\(syncManager.totalPendingCount)")
+                        }
                         if let lastSync = syncManager.lastSyncDate {
                             LabeledContent("Ultimo sync", value: lastSync.formatted(date: .omitted, time: .shortened))
                         }
@@ -111,29 +229,60 @@ struct SettingsView: View {
                     }
                     .listRowBackground(AppTheme.card)
 
-                    Section("Informazioni") {
-                        LabeledContent("Versione", value: "2.0.0 (Nativo iOS)")
-                        LabeledContent("Database", value: "Supabase Cloud")
-                        LabeledContent("App Group", value: AppGroupStore.appGroupIdentifier)
-                    }
-                    .listRowBackground(AppTheme.card)
-
                     Section {
                         Button(role: .destructive) {
                             Task { await authStore.signOut() }
                         } label: {
                             Label("Esci dall'account", systemImage: "rectangle.portrait.and.arrow.right")
                                 .frame(maxWidth: .infinity, alignment: .center)
+                                .fontWeight(.semibold)
                         }
                     }
                     .listRowBackground(AppTheme.card)
                 }
                 .scrollContentBackground(.hidden)
             }
-            .navigationTitle("Profilo")
-            .onAppear {
+            .navigationTitle("Opzioni")
+            .task {
                 syncManager.refreshCounts(userId: userId)
+                await audioManager.syncFromCloud()
+                if notificationManager.isNotificationsEnabled {
+                    let status = await notificationManager.checkAuthorizationStatus()
+                    if status == .denied {
+                        notificationWarning = "Abilita le notifiche in Impostazioni iPhone > No Excuses."
+                    }
+                }
             }
+        }
+    }
+
+    private func saveUsername() async {
+        isSavingName = true
+        nameFeedback = nil
+        defer { isSavingName = false }
+        do {
+            try await authStore.updateUsername(nameDraft)
+            isEditingName = false
+            nameFeedback = "Nome aggiornato."
+            Haptics.success()
+        } catch {
+            Haptics.error()
+            nameFeedback = "Errore: \(error.localizedDescription)"
+        }
+    }
+
+    private func updateNotifications(enabled: Bool) async {
+        notificationWarning = nil
+        notificationManager.isNotificationsEnabled = enabled
+        if enabled {
+            await notificationManager.requestAuthorizationIfNeeded()
+            let status = await notificationManager.checkAuthorizationStatus()
+            if status == .denied {
+                notificationWarning = "Permessi negati: abilita le notifiche in Impostazioni iPhone > No Excuses."
+            }
+        }
+        if NetworkMonitor.shared.isOnline, let client = SupabaseManager.shared.client {
+            _ = try? await client.auth.update(user: UserAttributes(data: ["native_notifications_enabled": .bool(enabled)]))
         }
     }
 }

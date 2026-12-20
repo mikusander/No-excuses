@@ -2,27 +2,18 @@ import AVFoundation
 import Foundation
 import Observation
 
-/// Coach vocale nativo in italiano (`AVSpeechSynthesizer`) con ducking audio coordinato col microfono.
+/// Coach vocale nativo in italiano (`AVSpeechSynthesizer`) fedele alla logica della web app (`restyling`),
+/// con selezione della migliore voce `it-IT`, delay anti-collisione beep+voce e ducking coordinato.
 @MainActor
 @Observable
 final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
     static let shared = WorkoutVoiceCoach()
 
-    private static let enabledKey = "noexcuses_voice_coach_enabled"
     private static let rateKey = "noexcuses_voice_coach_rate"
-
-    var isVoiceCoachEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(isVoiceCoachEnabled, forKey: Self.enabledKey)
-            if !isVoiceCoachEnabled {
-                stopSpeaking()
-            }
-        }
-    }
 
     var speechRate: Float {
         didSet {
-            let clamped = min(0.60, max(0.42, speechRate))
+            let clamped = min(0.58, max(0.42, speechRate))
             if clamped != speechRate {
                 speechRate = clamped
                 return
@@ -31,77 +22,69 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
+    /// Alias sincronizzato con `WorkoutAudioManager.shared.audioMode == .full`.
+    var isVoiceCoachEnabled: Bool {
+        get { WorkoutAudioManager.shared.isVoiceGuidanceEnabled }
+        set { WorkoutAudioManager.shared.audioMode = newValue ? .full : .minimal }
+    }
+
     var isSpeaking: Bool = false
+    @ObservationIgnored
+    private(set) var hasPendingSpeech: Bool = false
 
     @ObservationIgnored
     private let synthesizer = AVSpeechSynthesizer()
+    @ObservationIgnored
+    private var delayedSpeakTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var cachedItalianVoice: AVSpeechSynthesisVoice?
 
     private override init() {
-        self.isVoiceCoachEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
         let savedRate = UserDefaults.standard.float(forKey: Self.rateKey)
-        self.speechRate = savedRate > 0 ? min(0.60, max(0.42, savedRate)) : 0.50
+        self.speechRate = savedRate > 0 ? min(0.58, max(0.42, savedRate)) : AVSpeechUtteranceDefaultSpeechRate
         super.init()
         synthesizer.delegate = self
+        self.cachedItalianVoice = Self.pickBestItalianVoice()
     }
 
-    // MARK: - Annunci Allenamento
+    // MARK: - Annunci Completi (Allineati a `ActiveWorkoutPage.tsx`)
 
-    func announceExerciseStart(_ exercise: Exercise, setIndex: Int) {
-        let name = exercise.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let label = name.isEmpty ? "prossimo esercizio" : name
-        switch exercise.type {
-        case .emom:
-            speak("EMOM \(label). \(exercise.effectiveEmomRounds) round.")
-        case .pyramid:
-            speak("Piramidale \(label).")
-        case .circuit:
-            speak("Circuito \(label). Giro \(setIndex + 1).")
-        case .superset:
-            speak("Superset \(label). Round \(setIndex + 1).")
-        case .isometry, .cardio:
-            if isMaxTarget(exercise.durationSeconds) {
-                speak("\(label), set \(setIndex + 1), massimo tempo.")
-            } else {
-                speak("\(label), set \(setIndex + 1), \(exercise.durationSeconds) secondi.")
-            }
-        case .reps:
-            if isMaxTarget(exercise.reps) {
-                speak("\(label), set \(setIndex + 1), massime ripetizioni.")
-            } else {
-                speak("\(label), set \(setIndex + 1), \(exercise.reps) ripetizioni.")
-            }
-        }
+    func announceSetCue(
+        exercise: Exercise,
+        setIndex: Int,
+        pyramidStepIndex: Int = 0,
+        emomRoundIndex: Int = 0,
+        delay: TimeInterval = 0
+    ) {
+        let message = Self.buildSetAnnouncementCue(
+            exercise: exercise,
+            setIndex: setIndex,
+            pyramidStepIndex: pyramidStepIndex,
+            emomRoundIndex: emomRoundIndex
+        )
+        speak(message, delay: delay)
     }
 
-    func announceRestStart(seconds: Int) {
-        guard seconds > 0 else { return }
-        if seconds >= 60 && seconds % 60 == 0 {
-            let mins = seconds / 60
-            speak("Recupero \(mins) \(mins == 1 ? "minuto" : "minuti").")
-        } else {
-            speak("Recupero \(seconds) secondi.")
-        }
+    func announceRest(
+        durationSeconds: Int,
+        nextTitle: String,
+        nextWeightKg: Double?,
+        delay: TimeInterval = 0
+    ) {
+        let message = Self.buildRestVoiceAnnouncement(
+            durationSeconds: durationSeconds,
+            nextTitle: nextTitle,
+            nextWeightKg: nextWeightKg
+        )
+        speak(message, delay: delay)
     }
 
-    func announceRestTenSecondsLeft() {
-        speak("Dieci secondi alla ripartenza.")
-    }
-
-    func announceRestFinished(nextTitle: String) {
-        let clean = nextTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.isEmpty {
-            speak("Si riparte!")
-        } else {
-            speak("Si riparte: \(clean).")
-        }
-    }
-
-    func announceEmomRound(roundIndex: Int, totalRounds: Int) {
-        speak("Round \(roundIndex + 1) di \(totalRounds). Via!")
+    func announceEmomNextRound(delay: TimeInterval = 0.45) {
+        speak("Prossimo round.", delay: delay)
     }
 
     func announceWorkoutCompleted() {
-        speak("Allenamento completato! Ottimo lavoro.")
+        speak("Allenamento completato! Ottimo lavoro.", delay: 0.4)
     }
 
     func speakRepNumber(_ rep: Int) {
@@ -109,24 +92,192 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
         speak("\(rep)", interrupt: true)
     }
 
-    func testVoice() {
-        speak("Coach vocale pronto. Buon allenamento!", force: true, interrupt: true)
+    func speakCue(_ text: String, delay: TimeInterval = 0) {
+        speak(text, delay: delay)
+    }
+
+    func testVoice(delay: TimeInterval = 0) {
+        speak("Guida vocale attiva. Buon allenamento!", force: true, interrupt: true, delay: delay)
     }
 
     func stopSpeaking() {
-        if synthesizer.isSpeaking {
+        delayedSpeakTask?.cancel()
+        delayedSpeakTask = nil
+        hasPendingSpeech = false
+        if synthesizer.isSpeaking || synthesizer.isPaused {
             synthesizer.stopSpeaking(at: .immediate)
         }
         isSpeaking = false
     }
 
+    // MARK: - Builder Testo Naturale Italiano
+
+    static func buildRestVoiceAnnouncement(
+        durationSeconds: Int,
+        nextTitle: String,
+        nextWeightKg: Double?
+    ) -> String {
+        let durationText = formatDurationVoice(durationSeconds)
+        let cleanName = nextTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if cleanName.isEmpty || cleanName.lowercased() == "fine allenamento" {
+            return "Recupero \(durationText). Fine allenamento in arrivo."
+        }
+
+        if let w = nextWeightKg, w.isFinite, w > 0 {
+            return "Recupero \(durationText). Prossimo: \(cleanName), \(formatWeightVoice(w))."
+        }
+        return "Recupero \(durationText). Prossimo: \(cleanName)."
+    }
+
+    static func buildSetAnnouncementCue(
+        exercise: Exercise,
+        setIndex: Int,
+        pyramidStepIndex: Int = 0,
+        emomRoundIndex: Int = 0
+    ) -> String {
+        var parts: [String] = []
+        let name = exercise.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty {
+            parts.append(name)
+        }
+
+        switch exercise.type {
+        case .pyramid:
+            parts.append("Piramidale")
+            let steps = exercise.pyramidSteps ?? []
+            if steps.indices.contains(pyramidStepIndex) {
+                let step = steps[pyramidStepIndex]
+                if let w = step.weightKg ?? exercise.weightKg, w.isFinite, w > 0 {
+                    parts.append(formatWeightVoice(w))
+                }
+                parts.append(step.reps > 0 ? "\(step.reps) ripetizioni" : "ripetizioni a sfinimento")
+            }
+            parts.append("Step \(pyramidStepIndex + 1) di \(max(1, steps.count))")
+
+        case .superset:
+            parts.append("Superset")
+            parts.append("Round \(setIndex + 1) di \(max(1, exercise.sets))")
+            if let subs = exercise.subExercises, !subs.isEmpty {
+                let subParts = subs.map { formatSubExerciseVoice($0) }.filter { !$0.isEmpty }
+                if !subParts.isEmpty {
+                    parts.append(subParts.joined(separator: ". "))
+                }
+            }
+
+        case .emom:
+            parts.append("EMOM")
+            parts.append("Round \(emomRoundIndex + 1) di \(exercise.effectiveEmomRounds)")
+            if let subs = exercise.subExercises, !subs.isEmpty {
+                let subParts = subs.map { formatSubExerciseVoice($0) }.filter { !$0.isEmpty }
+                if !subParts.isEmpty {
+                    parts.append(subParts.joined(separator: ". "))
+                }
+            }
+
+        case .circuit:
+            parts.append("Circuito")
+            if let w = exercise.weightKg, w.isFinite, w > 0 {
+                parts.append(formatWeightVoice(w))
+            }
+            parts.append("Giro \(setIndex + 1) di \(max(1, exercise.sets))")
+
+        case .isometry:
+            parts.append("Isometria")
+            if let w = exercise.weightKg, w.isFinite, w > 0 {
+                parts.append(formatWeightVoice(w))
+            }
+            parts.append(exercise.durationSeconds > 0 ? "\(exercise.durationSeconds) secondi" : "tenuta a sfinimento")
+            parts.append("Set \(setIndex + 1) di \(max(1, exercise.sets))")
+
+        case .cardio:
+            parts.append("Cardio")
+            if let w = exercise.weightKg, w.isFinite, w > 0 {
+                parts.append(formatWeightVoice(w))
+            }
+            parts.append(exercise.durationSeconds > 0 ? formatDurationVoice(exercise.durationSeconds) : "a sfinimento")
+            parts.append("Set \(setIndex + 1) di \(max(1, exercise.sets))")
+
+        case .reps:
+            if let w = exercise.weightKg, w.isFinite, w > 0 {
+                parts.append(formatWeightVoice(w))
+            }
+            parts.append(exercise.reps > 0 ? "\(exercise.reps) ripetizioni" : "ripetizioni a sfinimento")
+            parts.append("Set \(setIndex + 1) di \(max(1, exercise.sets))")
+        }
+
+        return parts.joined(separator: ". ")
+    }
+
+    private static func formatSubExerciseVoice(_ sub: SubExercise) -> String {
+        var tokens: [String] = []
+        let subName = sub.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !subName.isEmpty { tokens.append(subName) }
+        if let w = sub.weightKg, w.isFinite, w > 0 {
+            tokens.append(formatWeightVoice(w))
+        }
+        if sub.type.isDurationBased {
+            tokens.append(sub.durationSeconds > 0 ? "\(sub.durationSeconds) secondi" : "tenuta a sfinimento")
+        } else {
+            tokens.append(sub.reps > 0 ? "\(sub.reps) ripetizioni" : "ripetizioni a sfinimento")
+        }
+        return tokens.joined(separator: ", ")
+    }
+
+    private static func formatDurationVoice(_ seconds: Int) -> String {
+        let safe = max(0, seconds)
+        let mins = safe / 60
+        let secs = safe % 60
+        if mins == 0 {
+            return "\(secs) \(secs == 1 ? "secondo" : "secondi")"
+        }
+        if secs == 0 {
+            return "\(mins) \(mins == 1 ? "minuto" : "minuti")"
+        }
+        return "\(mins) \(mins == 1 ? "minuto" : "minuti") e \(secs) \(secs == 1 ? "secondo" : "secondi")"
+    }
+
+    private static func formatWeightVoice(_ weightKg: Double) -> String {
+        let rounded = (weightKg * 100).rounded() / 100
+        if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+            let intVal = Int(rounded)
+            return "\(intVal) \(intVal == 1 ? "chilo" : "chili")"
+        }
+        let str = String(format: "%g", rounded).replacingOccurrences(of: ".", with: " virgola ")
+        return "\(str) chili"
+    }
+
     // MARK: - Sintesi Vocale
 
-    private func speak(_ text: String, force: Bool = false, interrupt: Bool = true) {
-        guard force || isVoiceCoachEnabled else { return }
+    private func speak(
+        _ text: String,
+        force: Bool = false,
+        interrupt: Bool = true,
+        delay: TimeInterval = 0
+    ) {
+        guard force || WorkoutAudioManager.shared.isVoiceGuidanceEnabled else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
+        delayedSpeakTask?.cancel()
+        delayedSpeakTask = nil
+
+        if delay > 0.01 {
+            hasPendingSpeech = true
+            let ns = UInt64(delay * 1_000_000_000)
+            delayedSpeakTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: ns)
+                guard !Task.isCancelled, let self else { return }
+                self.hasPendingSpeech = false
+                self.performSpeak(trimmed, interrupt: interrupt)
+            }
+        } else {
+            hasPendingSpeech = false
+            performSpeak(trimmed, interrupt: interrupt)
+        }
+    }
+
+    private func performSpeak(_ text: String, interrupt: Bool) {
         do {
             let session = AVAudioSession.sharedInstance()
             if WorkoutAudioManager.shared.isVoiceRecognitionActive {
@@ -141,18 +292,32 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
             #endif
         }
 
-        if interrupt && synthesizer.isSpeaking {
+        if interrupt && (synthesizer.isSpeaking || synthesizer.isPaused) {
             synthesizer.stopSpeaking(at: .immediate)
         }
 
-        let utterance = AVSpeechUtterance(string: trimmed)
-        utterance.voice = AVSpeechSynthesisVoice(language: "it-IT")
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = cachedItalianVoice ?? Self.pickBestItalianVoice()
         utterance.rate = speechRate
         utterance.pitchMultiplier = 1.0
         utterance.volume = 1.0
+        utterance.preUtteranceDelay = 0.05
+        utterance.postUtteranceDelay = 0.05
 
         isSpeaking = true
         synthesizer.speak(utterance)
+    }
+
+    private static func pickBestItalianVoice() -> AVSpeechSynthesisVoice? {
+        let italianVoices = AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language.lowercased().hasPrefix("it") }
+            .sorted { lhs, rhs in
+                if lhs.quality != rhs.quality {
+                    return lhs.quality.rawValue > rhs.quality.rawValue
+                }
+                return lhs.language == "it-IT" && rhs.language != "it-IT"
+            }
+        return italianVoices.first ?? AVSpeechSynthesisVoice(language: "it-IT")
     }
 
     // MARK: - AVSpeechSynthesizerDelegate
@@ -171,7 +336,7 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
 
     private func handleUtteranceEnded() {
         isSpeaking = false
-        guard !WorkoutAudioManager.shared.isVoiceRecognitionActive else { return }
+        guard !hasPendingSpeech, !WorkoutAudioManager.shared.isVoiceRecognitionActive else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }

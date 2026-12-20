@@ -39,6 +39,7 @@ struct NoExcusesApp: App {
                             }
                             schedeStore.loadLocalFirst(userId: userId)
                             historyStore.loadLocalFirst(userId: userId)
+                            await WorkoutAudioManager.shared.syncFromCloud()
                             await syncManager.syncAll(
                                 userId: userId,
                                 schedeStore: schedeStore,

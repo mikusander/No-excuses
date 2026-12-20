@@ -105,37 +105,36 @@ struct SchedaPreviewSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                HStack(spacing: 12) {
-                    if hasUnsavedChanges {
+                LiquidGlassContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        if hasUnsavedChanges {
+                            Button {
+                                Task { await saveChanges() }
+                            } label: {
+                                Text(isSaving ? "Salvataggio..." : "Salva")
+                                    .font(.headline.weight(.bold))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 36)
+                            }
+                            .appleSecondaryButtonStyle()
+                            .disabled(isSaving)
+                        }
+
                         Button {
-                            Task { await saveChanges() }
+                            Haptics.medium()
+                            isWorkoutPlaceholderPresented = true
                         } label: {
-                            Text(isSaving ? "Salvataggio..." : "Salva")
+                            Label("Inizia Allenamento", systemImage: "play.fill")
                                 .font(.headline.weight(.bold))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 15)
-                                .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .foregroundStyle(.white)
+                                .frame(height: 36)
                         }
-                        .disabled(isSaving)
+                        .applePrimaryButtonStyle()
+                        .disabled(draftScheda.exercises.isEmpty)
                     }
-
-                    Button {
-                        Haptics.medium()
-                        isWorkoutPlaceholderPresented = true
-                    } label: {
-                        Label("Inizia Allenamento", systemImage: "play.fill")
-                            .font(.headline.weight(.bold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 15)
-                            .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .foregroundStyle(.black)
-                    }
-                    .disabled(draftScheda.exercises.isEmpty)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(.ultraThinMaterial)
+                .padding(.vertical, 10)
             }
             .sheet(isPresented: Binding(
                 get: { editingIndex != nil },
@@ -199,12 +198,14 @@ struct SchedaPreviewSheet: View {
 
                 Spacer()
 
-                Text(exercise.type.badgeName)
-                    .font(.caption2.weight(.black))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(AppTheme.secondarySurface, in: Capsule())
-                    .foregroundStyle(.white.opacity(0.85))
+                if exercise.type != .reps {
+                    Text(exercise.type.badgeName)
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(AppTheme.secondarySurface, in: Capsule())
+                        .foregroundStyle(.white.opacity(0.85))
+                }
             }
 
             // Dettagli sub-esercizi per Superset / Circuito / EMOM

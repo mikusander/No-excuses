@@ -239,10 +239,7 @@ struct WorkoutHistoryView: View {
                             .foregroundStyle(isSelected ? .black : .white)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .background(
-                                isSelected ? AppTheme.accent : AppTheme.secondarySurface,
-                                in: Capsule()
-                            )
+                            .liquidGlassPill(tint: isSelected ? AppTheme.accent : nil)
                     }
                     .buttonStyle(.plain)
                 }

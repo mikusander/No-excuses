@@ -178,7 +178,6 @@ struct ActiveWorkoutView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(.black.opacity(0.82), in: Capsule())
-        .overlay(Capsule().strokeBorder(AppTheme.accent.opacity(0.45), lineWidth: 1))
+        .liquidGlassPill(interactive: false)
     }
 }

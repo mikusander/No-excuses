@@ -133,6 +133,43 @@ final class AuthStore {
         }
     }
 
+    private struct ProfileUsernameUpdate: Encodable {
+        let username: String
+        let updatedAt: String
+
+        enum CodingKeys: String, CodingKey {
+            case username
+            case updatedAt = "updated_at"
+        }
+    }
+
+    func updateUsername(_ rawName: String) async throws {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let userId else { return }
+        guard trimmed.count >= 2 else {
+            throw NSError(
+                domain: "NoExcuses.Auth",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Inserisci un nome di almeno 2 caratteri."]
+            )
+        }
+        let client = try SupabaseManager.shared.requireClient()
+        let payload = ProfileUsernameUpdate(
+            username: trimmed,
+            updatedAt: ISO8601DateFormatter.supabase.string(from: Date())
+        )
+        try await client
+            .from("profili")
+            .update(payload)
+            .eq("id_utente", value: userId)
+            .execute()
+        self.username = trimmed
+        AppGroupStore.save(
+            CachedAuthUser(id: userId, email: email, username: trimmed),
+            fileName: CachedAuthUser.fileName
+        )
+    }
+
     func signIn(email: String, password: String) async {
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedEmail.isEmpty, !password.isEmpty else {

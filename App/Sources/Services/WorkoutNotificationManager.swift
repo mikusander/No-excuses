@@ -1,19 +1,39 @@
 import Foundation
+import Observation
 import UserNotifications
 
 /// Gestione notifiche locali a schermo bloccato con suono hardware `beep.wav`.
-final class WorkoutNotificationManager: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+@MainActor
+@Observable
+final class WorkoutNotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = WorkoutNotificationManager()
 
     static let restIdentifier = "noexcuses.workout.rest"
     static let emomIdentifier = "noexcuses.workout.emom"
     static let isometryIdentifier = "noexcuses.workout.isometry"
 
+    private static let enabledKey = "noexcuses_native_notifications_enabled"
+
+    var isNotificationsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(isNotificationsEnabled, forKey: Self.enabledKey)
+            if !isNotificationsEnabled {
+                cancelAllWorkoutNotifications()
+            }
+        }
+    }
+
     private override init() {
+        if UserDefaults.standard.object(forKey: Self.enabledKey) == nil {
+            self.isNotificationsEnabled = true
+        } else {
+            self.isNotificationsEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+        }
         super.init()
     }
 
     func requestAuthorizationIfNeeded() async {
+        guard isNotificationsEnabled else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let settings = await center.notificationSettings()
@@ -22,12 +42,18 @@ final class WorkoutNotificationManager: NSObject, UNUserNotificationCenterDelega
         }
     }
 
+    func checkAuthorizationStatus() async -> UNAuthorizationStatus {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return settings.authorizationStatus
+    }
+
     func scheduleTimerNotification(
         title: String,
         body: String,
         fireDate: Date,
         identifier: String
     ) {
+        guard isNotificationsEnabled else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
@@ -64,7 +90,7 @@ final class WorkoutNotificationManager: NSObject, UNUserNotificationCenterDelega
     }
 
     // Evita doppi banner quando l'app è in foreground (audio in-app già attivo)
-    func userNotificationCenter(
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void

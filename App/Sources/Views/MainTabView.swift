@@ -3,40 +3,36 @@ import SwiftUI
 struct MainTabView: View {
     let userId: String
 
-    @State private var selectedTab: Tab = .home
+    @State private var selectedTab: AppTab = .home
 
-    enum Tab: Hashable {
+    enum AppTab: Hashable {
         case home
         case schede
         case storico
-        case profilo
+        case opzioni
     }
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            HomeView(userId: userId, onOpenSchede: { selectedTab = .schede })
-                .tabItem {
-                    Label("Home", systemImage: "house.fill")
-                }
-                .tag(Tab.home)
+            Tab("Home", systemImage: "house.fill", value: AppTab.home) {
+                HomeView(
+                    userId: userId,
+                    onOpenSchede: { selectedTab = .schede },
+                    onOpenStorico: { selectedTab = .storico }
+                )
+            }
 
-            SchedeListView(userId: userId)
-                .tabItem {
-                    Label("Schede", systemImage: "list.bullet.rectangle.portrait.fill")
-                }
-                .tag(Tab.schede)
+            Tab("Schede", systemImage: "folder.fill", value: AppTab.schede) {
+                SchedeListView(userId: userId)
+            }
 
-            WorkoutHistoryView(userId: userId)
-                .tabItem {
-                    Label("Storico", systemImage: "calendar")
-                }
-                .tag(Tab.storico)
+            Tab("Storico", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90", value: AppTab.storico) {
+                WorkoutHistoryView(userId: userId)
+            }
 
-            SettingsView(userId: userId)
-                .tabItem {
-                    Label("Profilo", systemImage: "person.crop.circle")
-                }
-                .tag(Tab.profilo)
+            Tab("Opzioni", systemImage: "gearshape.fill", value: AppTab.opzioni) {
+                SettingsView(userId: userId)
+            }
         }
         .tint(AppTheme.accent)
     }
