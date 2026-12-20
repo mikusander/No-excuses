@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Free Mode (equivalente nativo iOS di `RepCounterPage.tsx`):
 /// contatore ripetizioni libero (manuale, Fotocamera AI o Sensore Movimento) + timer recupero rapido.
+/// Nessun pulsante `-15s`/`+15s` né `-`/`+` di modifica parametri: i valori si impostano da tastiera o preset.
 struct FreeModeView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -42,6 +43,13 @@ struct FreeModeView: View {
                         stopRest()
                         dismiss()
                     }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fine") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                    .fontWeight(.semibold)
                 }
             }
             .sheet(isPresented: $isRepCounterPresented) {
@@ -110,38 +118,27 @@ struct FreeModeView: View {
             }
             .padding(.vertical, 4)
 
-            LiquidGlassContainer(spacing: 12) {
-                HStack(spacing: 12) {
-                    Button {
-                        Haptics.light()
-                        count = max(0, count - 1)
-                    } label: {
-                        Image(systemName: "minus")
-                            .font(.title3.weight(.bold))
-                            .frame(width: 56, height: 48)
-                    }
-                    .appleSecondaryButtonStyle()
-
-                    Button {
-                        Haptics.light()
-                        count = 0
-                    } label: {
-                        Text("Reset")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(height: 48)
-                            .padding(.horizontal, 18)
-                    }
-                    .appleSecondaryButtonStyle()
-
-                    Button {
-                        incrementCount()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.title3.weight(.bold))
-                            .frame(width: 56, height: 48)
-                    }
-                    .applePrimaryButtonStyle()
+            HStack(spacing: 12) {
+                Button {
+                    Haptics.light()
+                    count = 0
+                } label: {
+                    Label("Azzera", systemImage: "arrow.counterclockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(height: 44)
+                        .padding(.horizontal, 16)
                 }
+                .appleSecondaryButtonStyle()
+
+                Button {
+                    incrementCount()
+                } label: {
+                    Label("Conta Rep", systemImage: "hand.tap.fill")
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                }
+                .applePrimaryButtonStyle()
             }
 
             Button {
@@ -209,33 +206,44 @@ struct FreeModeView: View {
                 }
             }
 
-            LiquidGlassContainer(spacing: 10) {
-                HStack(spacing: 10) {
-                    Button {
-                        adjustRest(by: -15)
-                    } label: {
-                        Text("-15s")
-                            .font(.subheadline.monospacedDigit().weight(.bold))
-                    }
-                    .appleSecondaryButtonStyle()
+            if !isRestRunning {
+                DurationInputRow(
+                    title: "Durata personalizzata",
+                    seconds: Binding(
+                        get: { restTotalSeconds },
+                        set: {
+                            let safe = max(1, $0)
+                            restTotalSeconds = safe
+                            restRemainingSeconds = safe
+                        }
+                    ),
+                    minSeconds: 1
+                )
+                .padding(.horizontal, 4)
+            }
 
-                    Button {
-                        toggleRest()
-                    } label: {
-                        Label(isRestRunning ? "Pausa" : "Avvia", systemImage: isRestRunning ? "pause.fill" : "play.fill")
-                            .font(.subheadline.weight(.bold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .applePrimaryButtonStyle()
-
-                    Button {
-                        adjustRest(by: 15)
-                    } label: {
-                        Text("+15s")
-                            .font(.subheadline.monospacedDigit().weight(.bold))
-                    }
-                    .appleSecondaryButtonStyle()
+            HStack(spacing: 12) {
+                Button {
+                    Haptics.light()
+                    stopRest()
+                    restRemainingSeconds = restTotalSeconds
+                } label: {
+                    Label("Azzera", systemImage: "arrow.counterclockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(height: 44)
+                        .padding(.horizontal, 16)
                 }
+                .appleSecondaryButtonStyle()
+
+                Button {
+                    toggleRest()
+                } label: {
+                    Label(isRestRunning ? "Pausa" : "Avvia", systemImage: isRestRunning ? "pause.fill" : "play.fill")
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                }
+                .applePrimaryButtonStyle()
             }
         }
         .padding(20)
@@ -270,16 +278,6 @@ struct FreeModeView: View {
             restEndDate = Date().addingTimeInterval(TimeInterval(secs))
             isRestRunning = true
             startTicker()
-        }
-    }
-
-    private func adjustRest(by delta: Int) {
-        Haptics.light()
-        let updated = max(5, restRemainingSeconds + delta)
-        restRemainingSeconds = updated
-        restTotalSeconds = max(restTotalSeconds, updated)
-        if isRestRunning {
-            restEndDate = Date().addingTimeInterval(TimeInterval(updated))
         }
     }
 

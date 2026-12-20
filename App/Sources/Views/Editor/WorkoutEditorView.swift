@@ -15,6 +15,7 @@ struct WorkoutEditorView: View {
     @State private var exercises: [Exercise]
     @State private var editMode: EditMode = .inactive
     @State private var editingExerciseIndex: Int?
+    @State private var transitionRestEditingIndex: Int?
     @State private var isAddingNewExercise = false
     @State private var isSmartImportPresented = false
     @State private var isCreateFolderAlertPresented = false
@@ -132,15 +133,51 @@ struct WorkoutEditorView: View {
                             .listRowBackground(AppTheme.card)
                         } else {
                             ForEach(Array(exercises.enumerated()), id: \.element.id) { index, exercise in
-                                Button {
-                                    if editMode == .inactive {
-                                        Haptics.light()
-                                        editingExerciseIndex = index
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Button {
+                                        if editMode == .inactive {
+                                            Haptics.light()
+                                            editingExerciseIndex = index
+                                        }
+                                    } label: {
+                                        editorExerciseRow(index: index, exercise: exercise)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .contentShape(Rectangle())
                                     }
-                                } label: {
-                                    editorExerciseRow(index: index, exercise: exercise)
+                                    .buttonStyle(.plain)
+
+                                    if index < exercises.count - 1 && editMode == .inactive {
+                                        Button {
+                                            Haptics.light()
+                                            transitionRestEditingIndex = index
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                Image(systemName: exercise.transitionRestSeconds > 0 ? "clock.fill" : "plus.circle")
+                                                    .foregroundStyle(exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText)
+                                                Text(exercise.transitionRestSeconds > 0
+                                                     ? "Pausa dopo: \(formatDuration(exercise.transitionRestSeconds))"
+                                                     : "Aggiungi pausa tra esercizi")
+                                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                                    .foregroundStyle(exercise.transitionRestSeconds > 0 ? AppTheme.accentLight : AppTheme.subtleText)
+                                                Spacer()
+                                                Image(systemName: "chevron.right")
+                                                    .font(.caption2.weight(.bold))
+                                                    .foregroundStyle(AppTheme.subtleText.opacity(0.6))
+                                            }
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(
+                                                exercise.transitionRestSeconds > 0
+                                                    ? AppTheme.accent.opacity(0.12)
+                                                    : AppTheme.secondarySurface.opacity(0.6),
+                                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            )
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(.leading, 34)
+                                    }
                                 }
-                                .buttonStyle(.plain)
                                 .listRowBackground(AppTheme.card)
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
@@ -332,6 +369,23 @@ struct WorkoutEditorView: View {
                     }
                 }
             }
+            .sheet(isPresented: Binding(
+                get: { transitionRestEditingIndex != nil },
+                set: { if !$0 { transitionRestEditingIndex = nil } }
+            )) {
+                if let idx = transitionRestEditingIndex,
+                   exercises.indices.contains(idx),
+                   exercises.indices.contains(idx + 1) {
+                    TransitionRestSheet(
+                        fromExerciseName: exercises[idx].name,
+                        toExerciseName: exercises[idx + 1].name,
+                        initialSeconds: exercises[idx].transitionRestSeconds
+                    ) { seconds in
+                        exercises[idx].transitionRestSeconds = seconds
+                        persistDraftIfNeeded()
+                    }
+                }
+            }
             .alert("Nuova Cartella", isPresented: $isCreateFolderAlertPresented) {
                 TextField("Nome cartella", text: $newFolderName)
                 Button("Annulla", role: .cancel) {}
@@ -402,13 +456,6 @@ struct WorkoutEditorView: View {
                         .background(AppTheme.secondarySurface, in: Capsule())
                         .foregroundStyle(.white.opacity(0.85))
                 }
-            }
-
-            if index < exercises.count - 1 && exercise.transitionRestSeconds > 0 {
-                Label("Pausa dopo: \(formatDuration(exercise.transitionRestSeconds))", systemImage: "clock")
-                    .font(.caption2.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(AppTheme.subtleText)
-                    .padding(.leading, 34)
             }
         }
         .padding(.vertical, 4)

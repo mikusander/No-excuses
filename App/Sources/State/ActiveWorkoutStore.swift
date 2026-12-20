@@ -1295,7 +1295,27 @@ final class ActiveWorkoutStore {
     // MARK: - Comandi Vocali & Rep Counter
 
     var canUseRepCounter: Bool {
-        !isResting && currentExercise != nil
+        guard !isResting, let ex = currentExercise else { return false }
+        if ex.type == .isometry || ex.type == .cardio {
+            return false
+        }
+        if let auto = ex.autoCountType?.trimmingCharacters(in: .whitespacesAndNewlines), !auto.isEmpty {
+            return true
+        }
+        let activeName: String
+        switch ex.type {
+        case .reps, .pyramid:
+            activeName = ex.name
+        case .superset, .emom, .circuit:
+            guard let sub = currentSubExercise else { return false }
+            if sub.type.isDurationBased {
+                return false
+            }
+            activeName = sub.name
+        case .isometry, .cardio:
+            return false
+        }
+        return RepExerciseProfile.inferSupported(from: activeName) != nil
     }
 
     var currentTargetRepsForRepCounter: Int {

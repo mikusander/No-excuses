@@ -67,8 +67,8 @@ struct RepCounterSheet: View {
                             .padding(.horizontal, 16)
                     }
 
-                    // Contatore grande
-                    VStack(spacing: 8) {
+                    // Contatore grande (zero pulsanti -/+ sotto il contatore: il conteggio avviene via AI/Sensore)
+                    VStack(spacing: 10) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("\(service.repCount)")
                                 .font(.system(size: 64, weight: .black, design: .rounded))
@@ -82,38 +82,17 @@ struct RepCounterSheet: View {
                                 .foregroundStyle(AppTheme.accent)
                         }
 
-                        HStack(spacing: 14) {
-                            Button {
-                                service.adjustCount(by: -1)
-                            } label: {
-                                Image(systemName: "minus")
-                                    .font(.headline.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 44, height: 36)
-                                    .background(AppTheme.secondarySurface, in: Capsule())
-                            }
-
-                            Button {
-                                service.resetCount()
-                            } label: {
-                                Text("Reset")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(AppTheme.subtleText)
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 36)
-                                    .background(AppTheme.secondarySurface, in: Capsule())
-                            }
-
-                            Button {
-                                service.adjustCount(by: 1)
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.headline.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 44, height: 36)
-                                    .background(AppTheme.secondarySurface, in: Capsule())
-                            }
+                        Button {
+                            service.resetCount()
+                        } label: {
+                            Label("Azzera", systemImage: "arrow.counterclockwise")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(AppTheme.subtleText)
+                                .padding(.horizontal, 14)
+                                .frame(height: 34)
+                                .liquidGlassPill()
                         }
+                        .buttonStyle(.plain)
                     }
 
                     // Selettore profilo movimento

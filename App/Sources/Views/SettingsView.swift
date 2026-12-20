@@ -128,6 +128,7 @@ struct SettingsView: View {
                                 .padding(.vertical, 4)
                             }
                             .buttonStyle(.plain)
+                            .contentShape(Rectangle())
                         }
 
                         if audioManager.audioMode == .full {
@@ -136,11 +137,14 @@ struct SettingsView: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(AppTheme.subtleText)
                                 Picker("Velocità voce", selection: $voiceCoach.speechRate) {
-                                    Text("Lenta").tag(Float(0.44))
-                                    Text("Normale").tag(Float(0.50))
-                                    Text("Rapida").tag(Float(0.56))
+                                    Text("Lenta").tag(Float(0.43))
+                                    Text("Normale").tag(Float(0.47))
+                                    Text("Rapida").tag(Float(0.52))
                                 }
                                 .pickerStyle(.segmented)
+                                Text("Voce attiva: \(voiceCoach.selectedVoiceDisplayName)")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.subtleText)
                             }
                             .padding(.vertical, 2)
                         }

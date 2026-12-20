@@ -54,12 +54,6 @@ struct ExerciseEditorSheet: View {
                     singleExerciseSections
                 }
 
-                // Pausa di transizione verso l'esercizio successivo
-                Section("Pausa verso Esercizio Successivo") {
-                    DurationInputRow(title: "Durata", seconds: $draft.transitionRestSeconds, minSeconds: 0)
-                }
-                .listRowBackground(AppTheme.card)
-
                 if let validationError {
                     Section {
                         Label(validationError, systemImage: "exclamationmark.circle.fill")
@@ -83,6 +77,13 @@ struct ExerciseEditorSheet: View {
                     }
                     .bold()
                     .foregroundStyle(AppTheme.accent)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fine") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                    .fontWeight(.semibold)
                 }
             }
         }
@@ -154,7 +155,7 @@ struct ExerciseEditorSheet: View {
         .listRowBackground(AppTheme.card)
 
         Section("Parametri") {
-            Stepper("Set: \(draft.sets)", value: $draft.sets, in: 1...50)
+            NumericInputRow(title: "Set", value: $draft.sets, range: 1...50)
 
             if draft.type == .reps {
                 Toggle(
@@ -165,7 +166,7 @@ struct ExerciseEditorSheet: View {
                     )
                 )
                 if !isMaxTarget(draft.reps) {
-                    Stepper("Ripetizioni: \(draft.reps)", value: $draft.reps, in: 1...300)
+                    NumericInputRow(title: "Ripetizioni", value: $draft.reps, range: 1...300)
                 }
             } else {
                 Toggle(
@@ -205,6 +206,7 @@ struct ExerciseEditorSheet: View {
                     Text("Spento").tag("")
                     Text("Push-Up").tag("pushups")
                     Text("Pull-Up").tag("pullups")
+                    Text("Squat").tag("squats")
                 }
                 .pickerStyle(.segmented)
             }
@@ -218,14 +220,14 @@ struct ExerciseEditorSheet: View {
     private var emomSections: some View {
         Section {
             TextField("Nome blocco (opzionale)", text: $draft.name)
-            Stepper("Set: \(draft.sets)", value: $draft.sets, in: 1...50)
-            Stepper(
-                "Round per Set: \(draft.effectiveEmomRounds)",
+            NumericInputRow(title: "Set", value: $draft.sets, range: 1...50)
+            NumericInputRow(
+                title: "Round per Set",
                 value: Binding(
                     get: { draft.effectiveEmomRounds },
                     set: { draft.emomRounds = max(1, $0) }
                 ),
-                in: 1...120
+                range: 1...120
             )
             DurationInputRow(
                 title: "Tempo Singolo Round",
@@ -261,7 +263,7 @@ struct ExerciseEditorSheet: View {
         let isCircuit = draft.type == .circuit
         Section(isCircuit ? "Circuito" : "Superset") {
             TextField("Nome blocco (opzionale)", text: $draft.name)
-            Stepper(isCircuit ? "Giri: \(draft.sets)" : "Round: \(draft.sets)", value: $draft.sets, in: 1...50)
+            NumericInputRow(title: isCircuit ? "Giri" : "Round", value: $draft.sets, range: 1...50)
             DurationInputRow(title: isCircuit ? "Rest fine giro" : "Recupero round", seconds: $draft.restSeconds, minSeconds: 0)
             TextField(
                 "Note blocco (opzionale)",
@@ -325,7 +327,7 @@ struct ExerciseEditorSheet: View {
                                 )
                             )
                             if !isMaxTarget(sub.reps) {
-                                Stepper("Ripetizioni: \(sub.reps)", value: subRepsBinding(idx), in: 1...300)
+                                NumericInputRow(title: "Ripetizioni", value: subRepsBinding(idx), range: 1...300)
                             }
                         }
                     }
@@ -405,7 +407,7 @@ struct ExerciseEditorSheet: View {
                             )
                         )
                         if !isMaxTarget(step.reps) {
-                            Stepper("Ripetizioni: \(step.reps)", value: pyramidRepsBinding(idx), in: 1...300)
+                            NumericInputRow(title: "Ripetizioni", value: pyramidRepsBinding(idx), range: 1...300)
                         }
                     }
 
@@ -663,64 +665,233 @@ struct ExerciseEditorSheet: View {
     }
 }
 
-/// Riga input durata pulita (`Minuti : Secondi`) senza badge ripetuti né preset rapidi.
+/// Riga input numerico puro da tastiera (ZERO Stepper, ZERO pulsanti +/-).
+struct NumericInputRow: View {
+    let title: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    var unit: String? = nil
+
+    @State private var text: String = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .foregroundStyle(.white)
+            Spacer()
+            TextField("\(range.lowerBound)", text: $text)
+                .keyboardType(.numberPad)
+                .focused($isFocused)
+                .multilineTextAlignment(.center)
+                .font(.body.monospacedDigit().weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 78)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 6)
+                .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .onAppear {
+                    text = "\(value)"
+                }
+                .onChange(of: text) { _, newValue in
+                    let digits = newValue.filter(\.isNumber)
+                    if digits != newValue {
+                        text = digits
+                        return
+                    }
+                    if let parsed = Int(digits) {
+                        value = min(range.upperBound, max(range.lowerBound, parsed))
+                    }
+                }
+                .onChange(of: isFocused) { _, focused in
+                    if !focused {
+                        let clamped = min(range.upperBound, max(range.lowerBound, Int(text) ?? value))
+                        value = clamped
+                        text = "\(clamped)"
+                    }
+                }
+                .onChange(of: value) { _, newValue in
+                    if !isFocused && text != "\(newValue)" {
+                        text = "\(newValue)"
+                    }
+                }
+
+            if let unit, !unit.isEmpty {
+                Text(unit)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.subtleText)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// Riga input durata pulita (`Min : Sec`) solo da tastiera numerica (ZERO Stepper, ZERO pulsanti +/-).
 struct DurationInputRow: View {
     let title: String
     @Binding var seconds: Int
     var minSeconds: Int = 0
 
-    var body: some View {
-        let minValue = Binding<Int>(
-            get: { max(0, seconds) / 60 },
-            set: {
-                let next = max(0, $0) * 60 + (max(0, seconds) % 60)
-                seconds = max(minSeconds, next)
-            }
-        )
-        let secValue = Binding<Int>(
-            get: { max(0, seconds) % 60 },
-            set: {
-                let clamped = min(59, max(0, $0))
-                let next = (max(0, seconds) / 60) * 60 + clamped
-                seconds = max(minSeconds, next)
-            }
-        )
+    @State private var minText: String = ""
+    @State private var secText: String = ""
+    @FocusState private var focusedField: Field?
 
-        VStack(alignment: .leading, spacing: 8) {
+    private enum Field {
+        case minutes
+        case seconds
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
             Text(title)
-                .font(.subheadline)
                 .foregroundStyle(.white)
-            HStack(spacing: 10) {
-                HStack(spacing: 4) {
-                    Text("Min")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppTheme.subtleText)
-                    TextField("0", value: minValue, format: .number)
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.center)
-                        .font(.body.monospacedDigit().weight(.bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                Text(":")
-                    .font(.headline.weight(.black))
+            Spacer()
+            HStack(spacing: 6) {
+                TextField("0", text: $minText)
+                    .keyboardType(.numberPad)
+                    .focused($focusedField, equals: .minutes)
+                    .multilineTextAlignment(.center)
+                    .font(.body.monospacedDigit().weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 50)
+                    .padding(.vertical, 6)
+                    .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Text("m")
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.subtleText)
-                HStack(spacing: 4) {
-                    Text("Sec")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppTheme.subtleText)
-                    TextField("0", value: secValue, format: .number)
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.center)
-                        .font(.body.monospacedDigit().weight(.bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
+                Text(":")
+                    .font(.subheadline.weight(.black))
+                    .foregroundStyle(AppTheme.subtleText)
+                TextField("00", text: $secText)
+                    .keyboardType(.numberPad)
+                    .focused($focusedField, equals: .seconds)
+                    .multilineTextAlignment(.center)
+                    .font(.body.monospacedDigit().weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 50)
+                    .padding(.vertical, 6)
+                    .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Text("s")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.subtleText)
             }
         }
         .padding(.vertical, 2)
+        .onAppear {
+            syncFromSeconds(seconds)
+        }
+        .onChange(of: minText) { _, newValue in
+            let digits = newValue.filter(\.isNumber)
+            if digits != newValue { minText = digits; return }
+            applyTypedValues()
+        }
+        .onChange(of: secText) { _, newValue in
+            let digits = newValue.filter(\.isNumber)
+            if digits != newValue { secText = digits; return }
+            applyTypedValues()
+        }
+        .onChange(of: focusedField) { _, field in
+            if field == nil {
+                applyTypedValues(clampFields: true)
+            }
+        }
+        .onChange(of: seconds) { _, newValue in
+            if focusedField == nil {
+                syncFromSeconds(newValue)
+            }
+        }
+    }
+
+    private func syncFromSeconds(_ total: Int) {
+        let safe = max(minSeconds, total)
+        minText = "\(safe / 60)"
+        secText = String(format: "%02d", safe % 60)
+    }
+
+    private func applyTypedValues(clampFields: Bool = false) {
+        let mins = max(0, min(180, Int(minText) ?? 0))
+        let secsRaw = max(0, Int(secText) ?? 0)
+        let secs = clampFields ? min(59, secsRaw) : secsRaw
+        let total = max(minSeconds, mins * 60 + secs)
+        seconds = total
+        if clampFields {
+            syncFromSeconds(total)
+        }
+    }
+}
+
+/// Sheet compatto per impostare la pausa tra due esercizi consecutivi (solo tastiera numerica).
+struct TransitionRestSheet: View {
+    let fromExerciseName: String
+    let toExerciseName: String
+    let onSave: (Int) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var draftSeconds: Int
+
+    init(
+        fromExerciseName: String,
+        toExerciseName: String,
+        initialSeconds: Int,
+        onSave: @escaping (Int) -> Void
+    ) {
+        self.fromExerciseName = fromExerciseName
+        self.toExerciseName = toExerciseName
+        self._draftSeconds = State(initialValue: max(0, initialSeconds))
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DurationInputRow(title: "Durata pausa", seconds: $draftSeconds, minSeconds: 0)
+                } header: {
+                    Text("Tra \"\(fromExerciseName.isEmpty ? "Esercizio" : fromExerciseName)\" e \"\(toExerciseName.isEmpty ? "Successivo" : toExerciseName)\"")
+                } footer: {
+                    Text("Inserisci minuti e secondi da tastiera. Imposta 0m : 00s per nessuna pausa.")
+                }
+                .listRowBackground(AppTheme.card)
+
+                if draftSeconds > 0 {
+                    Section {
+                        Button(role: .destructive) {
+                            onSave(0)
+                            dismiss()
+                        } label: {
+                            Label("Rimuovi pausa", systemImage: "trash")
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                    }
+                    .listRowBackground(AppTheme.card)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(AppTheme.background.ignoresSafeArea())
+            .navigationTitle("Pausa tra esercizi")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annulla") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Applica") {
+                        onSave(max(0, draftSeconds))
+                        dismiss()
+                    }
+                    .bold()
+                    .foregroundStyle(AppTheme.accent)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fine") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }
 

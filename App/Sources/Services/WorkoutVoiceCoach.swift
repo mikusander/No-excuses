@@ -13,13 +13,19 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
 
     var speechRate: Float {
         didSet {
-            let clamped = min(0.58, max(0.42, speechRate))
+            let clamped = min(0.54, max(0.40, speechRate))
             if clamped != speechRate {
                 speechRate = clamped
                 return
             }
             UserDefaults.standard.set(clamped, forKey: Self.rateKey)
         }
+    }
+
+    var selectedVoiceDisplayName: String {
+        let voice = cachedItalianVoice ?? Self.pickBestItalianVoice()
+        guard let voice else { return "Predefinita iOS (it-IT)" }
+        return "\(voice.name) (\(voice.language))"
     }
 
     /// Alias sincronizzato con `WorkoutAudioManager.shared.audioMode == .full`.
@@ -41,7 +47,7 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
 
     private override init() {
         let savedRate = UserDefaults.standard.float(forKey: Self.rateKey)
-        self.speechRate = savedRate > 0 ? min(0.58, max(0.42, savedRate)) : AVSpeechUtteranceDefaultSpeechRate
+        self.speechRate = savedRate > 0 ? min(0.54, max(0.40, savedRate)) : 0.47
         super.init()
         synthesizer.delegate = self
         self.cachedItalianVoice = Self.pickBestItalianVoice()
@@ -281,7 +287,7 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
         do {
             let session = AVAudioSession.sharedInstance()
             if WorkoutAudioManager.shared.isVoiceRecognitionActive {
-                try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .mixWithOthers])
+                try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .mixWithOthers])
             } else {
                 try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
             }
@@ -301,23 +307,46 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
         utterance.rate = speechRate
         utterance.pitchMultiplier = 1.0
         utterance.volume = 1.0
-        utterance.preUtteranceDelay = 0.05
-        utterance.postUtteranceDelay = 0.05
+        utterance.preUtteranceDelay = 0.08
+        utterance.postUtteranceDelay = 0.08
 
         isSpeaking = true
         synthesizer.speak(utterance)
     }
 
     private static func pickBestItalianVoice() -> AVSpeechSynthesisVoice? {
-        let italianVoices = AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.lowercased().hasPrefix("it") }
-            .sorted { lhs, rhs in
-                if lhs.quality != rhs.quality {
-                    return lhs.quality.rawValue > rhs.quality.rawValue
-                }
-                return lhs.language == "it-IT" && rhs.language != "it-IT"
+        let excludedTokens = [
+            "eloquence", "novelty", "eddy", "flo", "grandma", "grandpa",
+            "reed", "rocko", "sandy", "shelley", "albert", "badnews",
+            "bahh", "bells", "boing", "bubbles", "cellos", "goodnews",
+            "jester", "organ", "superstar", "trinoids", "whisper", "wobble", "zarvox"
+        ]
+        let preferredNames = ["federica", "alice", "luca", "paola"]
+
+        let allItalian = AVSpeechSynthesisVoice.speechVoices().filter { voice in
+            let lang = voice.language.lowercased()
+            return lang == "it-it" || lang.hasPrefix("it-") || lang == "it"
+        }
+
+        let naturalItalian = allItalian.filter { voice in
+            let idLower = voice.identifier.lowercased()
+            let nameLower = voice.name.lowercased()
+            return !excludedTokens.contains(where: { idLower.contains($0) || nameLower.contains($0) })
+        }
+
+        let pool = naturalItalian.isEmpty ? allItalian : naturalItalian
+        let sorted = pool.sorted { lhs, rhs in
+            if lhs.quality != rhs.quality {
+                return lhs.quality.rawValue > rhs.quality.rawValue
             }
-        return italianVoices.first ?? AVSpeechSynthesisVoice(language: "it-IT")
+            let lPref = preferredNames.firstIndex(of: lhs.name.lowercased()) ?? Int.max
+            let rPref = preferredNames.firstIndex(of: rhs.name.lowercased()) ?? Int.max
+            if lPref != rPref {
+                return lPref < rPref
+            }
+            return lhs.language.lowercased() == "it-it" && rhs.language.lowercased() != "it-it"
+        }
+        return sorted.first ?? AVSpeechSynthesisVoice(language: "it-IT")
     }
 
     // MARK: - AVSpeechSynthesizerDelegate

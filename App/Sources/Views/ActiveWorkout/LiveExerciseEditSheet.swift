@@ -40,16 +40,16 @@ struct LiveExerciseEditSheet: View {
 
                 if draft.type == .emom {
                     Section("EMOM") {
-                        Stepper("Set: \(draft.sets)", value: $draft.sets, in: minSets...50)
-                        Stepper(
-                            "Round per Set: \(draft.effectiveEmomRounds)",
+                        NumericInputRow(title: "Set", value: $draft.sets, range: minSets...50)
+                        NumericInputRow(
+                            title: "Round per Set",
                             value: Binding(
                                 get: { draft.effectiveEmomRounds },
                                 set: { draft.emomRounds = max(minEmomRounds, $0) }
                             ),
-                            in: minEmomRounds...120
+                            range: minEmomRounds...120
                         )
-                        durationRow(
+                        DurationInputRow(
                             title: "Durata Round",
                             seconds: Binding(
                                 get: { draft.effectiveEmomRoundDuration },
@@ -58,14 +58,15 @@ struct LiveExerciseEditSheet: View {
                                     draft.emomRoundDuration = safe
                                     draft.durationSeconds = safe
                                 }
-                            )
+                            ),
+                            minSeconds: 1
                         )
-                        durationRow(title: "Recupero tra Set", seconds: $draft.restSeconds)
+                        DurationInputRow(title: "Recupero tra Set", seconds: $draft.restSeconds, minSeconds: 0)
                     }
                     .listRowBackground(AppTheme.card)
                 } else if draft.type != .pyramid {
                     Section("Parametri") {
-                        Stepper("Set: \(draft.sets)", value: $draft.sets, in: minSets...30)
+                        NumericInputRow(title: "Set", value: $draft.sets, range: minSets...30)
                         if draft.type == .reps {
                             Toggle(
                                 "A sfinimento (MAX)",
@@ -75,7 +76,7 @@ struct LiveExerciseEditSheet: View {
                                 )
                             )
                             if !isMaxTarget(draft.reps) {
-                                Stepper("Ripetizioni: \(draft.reps)", value: $draft.reps, in: 1...300)
+                                NumericInputRow(title: "Ripetizioni", value: $draft.reps, range: 1...300)
                             }
                         } else if draft.type == .isometry || draft.type == .cardio {
                             Toggle(
@@ -86,7 +87,7 @@ struct LiveExerciseEditSheet: View {
                                 )
                             )
                             if !isMaxTarget(draft.durationSeconds) {
-                                durationRow(title: "Durata", seconds: $draft.durationSeconds)
+                                DurationInputRow(title: "Durata", seconds: $draft.durationSeconds, minSeconds: 1)
                             }
                         }
 
@@ -101,7 +102,7 @@ struct LiveExerciseEditSheet: View {
                             }
                         }
 
-                        durationRow(title: "Recupero", seconds: $draft.restSeconds)
+                        DurationInputRow(title: "Recupero", seconds: $draft.restSeconds, minSeconds: 0)
                     }
                     .listRowBackground(AppTheme.card)
                 }
@@ -132,32 +133,14 @@ struct LiveExerciseEditSheet: View {
                     .bold()
                     .foregroundStyle(AppTheme.accent)
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fine") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                    .fontWeight(.semibold)
+                }
             }
-        }
-    }
-
-    private func durationRow(title: String, seconds: Binding<Int>) -> some View {
-        let minBinding = Binding<Int>(
-            get: { max(0, seconds.wrappedValue) / 60 },
-            set: { seconds.wrappedValue = max(0, $0) * 60 + (max(0, seconds.wrappedValue) % 60) }
-        )
-        let secBinding = Binding<Int>(
-            get: { max(0, seconds.wrappedValue) % 60 },
-            set: { seconds.wrappedValue = (max(0, seconds.wrappedValue) / 60) * 60 + min(59, max(0, $0)) }
-        )
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(formatDuration(seconds.wrappedValue))
-                    .font(.subheadline.monospacedDigit().weight(.bold))
-                    .foregroundStyle(AppTheme.accentLight)
-            }
-            HStack {
-                Stepper("Min: \(minBinding.wrappedValue)", value: minBinding, in: 0...120)
-                Stepper("Sec: \(secBinding.wrappedValue)", value: secBinding, in: 0...59)
-            }
-            .font(.caption)
         }
     }
 

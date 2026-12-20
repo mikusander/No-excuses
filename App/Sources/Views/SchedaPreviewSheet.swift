@@ -13,6 +13,7 @@ struct SchedaPreviewSheet: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var editingIndex: Int?
+    @State private var transitionRestEditingIndex: Int?
     @State private var isFullEditorPresented = false
     @State private var isWorkoutPlaceholderPresented = false
 
@@ -44,21 +45,29 @@ struct SchedaPreviewSheet: View {
                                     editingIndex = index
                                 } label: {
                                     exerciseCard(index: index, exercise: exercise)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
 
-                                if index < draftScheda.exercises.count - 1 && exercise.transitionRestSeconds > 0 {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "clock")
-                                            .foregroundStyle(AppTheme.accent)
-                                        Text("Pausa tra esercizi: \(formatDuration(exercise.transitionRestSeconds))")
-                                            .font(.caption.monospacedDigit().weight(.semibold))
-                                            .foregroundStyle(AppTheme.subtleText)
+                                if index < draftScheda.exercises.count - 1 {
+                                    Button {
+                                        Haptics.light()
+                                        transitionRestEditingIndex = index
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: exercise.transitionRestSeconds > 0 ? "clock.fill" : "plus.circle")
+                                                .foregroundStyle(exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText)
+                                            Text(exercise.transitionRestSeconds > 0
+                                                 ? "Pausa tra esercizi: \(formatDuration(exercise.transitionRestSeconds))"
+                                                 : "Aggiungi pausa tra esercizi")
+                                                .font(.caption.monospacedDigit().weight(.semibold))
+                                                .foregroundStyle(exercise.transitionRestSeconds > 0 ? .white : AppTheme.subtleText)
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 7)
+                                        .liquidGlassPill(tint: exercise.transitionRestSeconds > 0 ? AppTheme.accent : nil)
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(AppTheme.card, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(AppTheme.cardBorder, lineWidth: 1))
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -141,8 +150,31 @@ struct SchedaPreviewSheet: View {
                 set: { if !$0 { editingIndex = nil } }
             )) {
                 if let idx = editingIndex, draftScheda.exercises.indices.contains(idx) {
-                    QuickEditExerciseSheet(exercise: draftScheda.exercises[idx]) { updated in
+                    ExerciseEditorSheet(
+                        exercise: draftScheda.exercises[idx],
+                        isNew: false,
+                        suggestionsProvider: { query in
+                            schedeStore.exerciseHistorySuggestions(matching: query)
+                        }
+                    ) { updated in
                         draftScheda.exercises[idx] = updated
+                        hasUnsavedChanges = true
+                    }
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { transitionRestEditingIndex != nil },
+                set: { if !$0 { transitionRestEditingIndex = nil } }
+            )) {
+                if let idx = transitionRestEditingIndex,
+                   draftScheda.exercises.indices.contains(idx),
+                   draftScheda.exercises.indices.contains(idx + 1) {
+                    TransitionRestSheet(
+                        fromExerciseName: draftScheda.exercises[idx].name,
+                        toExerciseName: draftScheda.exercises[idx + 1].name,
+                        initialSeconds: draftScheda.exercises[idx].transitionRestSeconds
+                    ) { seconds in
+                        draftScheda.exercises[idx].transitionRestSeconds = seconds
                         hasUnsavedChanges = true
                     }
                 }

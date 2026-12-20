@@ -188,23 +188,16 @@ struct ActiveWorkoutLandscapeView: View {
                         Text(formatDuration(store.restRemainingSeconds))
                             .font(.system(size: 72, weight: .black, design: .monospaced))
                             .foregroundStyle(.white)
-                        LiquidGlassContainer(spacing: 10) {
-                            HStack(spacing: 10) {
-                                Button("-15s") { store.adjustRest(deltaSeconds: -15) }
-                                    .font(.caption.monospacedDigit().weight(.bold))
-                                    .appleSecondaryButtonStyle()
-                                Button {
-                                    store.toggleRestPause()
-                                } label: {
-                                    Image(systemName: store.isRestPaused ? "play.fill" : "pause.fill")
-                                        .font(.caption.weight(.bold))
-                                }
-                                .appleSecondaryButtonStyle()
-                                Button("+15s") { store.adjustRest(deltaSeconds: 15) }
-                                    .font(.caption.monospacedDigit().weight(.bold))
-                                    .appleSecondaryButtonStyle()
-                            }
+                        Button {
+                            store.toggleRestPause()
+                        } label: {
+                            Label(
+                                store.isRestPaused ? "Riprendi" : "Pausa",
+                                systemImage: store.isRestPaused ? "play.fill" : "pause.fill"
+                            )
+                            .font(.caption.weight(.bold))
                         }
+                        .appleSecondaryButtonStyle()
                     } else if let ex = store.currentExercise {
                         heroDisplay(ex)
                     }

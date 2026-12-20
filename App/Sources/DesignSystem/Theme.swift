@@ -80,7 +80,9 @@ private struct LiquidGlassShapeModifier<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(resolvedGlass(), in: shape)
+            content
+                .glassEffect(resolvedGlass(), in: shape)
+                .contentShape(shape)
         } else {
             content
                 .background(tint?.opacity(0.18) ?? Color.clear, in: shape)
@@ -91,6 +93,7 @@ private struct LiquidGlassShapeModifier<S: InsettableShape>: ViewModifier {
                         lineWidth: 0.75
                     )
                 )
+                .contentShape(shape)
         }
     }
 
@@ -148,11 +151,11 @@ extension View {
         )
     }
 
-    func liquidGlassPill(tint: Color? = nil, interactive: Bool = true) -> some View {
+    func liquidGlassPill(tint: Color? = nil, interactive: Bool = false) -> some View {
         modifier(LiquidGlassShapeModifier(shape: Capsule(), tint: tint, interactive: interactive))
     }
 
-    func liquidGlassCircle(tint: Color? = nil, interactive: Bool = true) -> some View {
+    func liquidGlassCircle(tint: Color? = nil, interactive: Bool = false) -> some View {
         modifier(LiquidGlassShapeModifier(shape: Circle(), tint: tint, interactive: interactive))
     }
 

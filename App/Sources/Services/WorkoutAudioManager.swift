@@ -178,7 +178,7 @@ final class WorkoutAudioManager: NSObject {
         do {
             let session = AVAudioSession.sharedInstance()
             if isVoiceRecognitionActive {
-                try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .mixWithOthers])
+                try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .mixWithOthers])
             } else {
                 try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .duckOthers])
             }

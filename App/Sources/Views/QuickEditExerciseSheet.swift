@@ -37,16 +37,16 @@ struct QuickEditExerciseSheet: View {
                 switch draft.type {
                 case .emom:
                     Section("Configurazione EMOM") {
-                        Stepper("Set: \(draft.sets)", value: $draft.sets, in: 1...50)
-                        Stepper(
-                            "Round per Set: \(draft.effectiveEmomRounds)",
+                        NumericInputRow(title: "Set", value: $draft.sets, range: 1...50)
+                        NumericInputRow(
+                            title: "Round per Set",
                             value: Binding(
                                 get: { draft.effectiveEmomRounds },
                                 set: { draft.emomRounds = max(1, $0) }
                             ),
-                            in: 1...120
+                            range: 1...120
                         )
-                        durationPickerRow(
+                        DurationInputRow(
                             title: "Durata Singolo Round",
                             seconds: Binding(
                                 get: { draft.effectiveEmomRoundDuration },
@@ -55,12 +55,10 @@ struct QuickEditExerciseSheet: View {
                                     draft.emomRoundDuration = safe
                                     draft.durationSeconds = safe
                                 }
-                            )
+                            ),
+                            minSeconds: 1
                         )
-                        durationPickerRow(
-                            title: "Recupero tra Set",
-                            seconds: $draft.restSeconds
-                        )
+                        DurationInputRow(title: "Recupero tra Set", seconds: $draft.restSeconds, minSeconds: 0)
                     }
                     .listRowBackground(AppTheme.card)
 
@@ -71,20 +69,21 @@ struct QuickEditExerciseSheet: View {
                                 Text("Step \(idx + 1)")
                                     .font(.caption.weight(.black))
                                     .foregroundStyle(AppTheme.accent)
-                                Stepper(
-                                    "Ripetizioni: \(isMaxTarget(draft.pyramidSteps?[idx].reps ?? 0) ? "MAX" : "\(draft.pyramidSteps?[idx].reps ?? 0)")",
+                                NumericInputRow(
+                                    title: "Ripetizioni",
                                     value: Binding(
                                         get: { draft.pyramidSteps?[idx].reps ?? 0 },
                                         set: { draft.pyramidSteps?[idx].reps = max(0, $0) }
                                     ),
-                                    in: 0...200
+                                    range: 0...200
                                 )
-                                durationPickerRow(
+                                DurationInputRow(
                                     title: "Recupero",
                                     seconds: Binding(
                                         get: { draft.pyramidSteps?[idx].restSeconds ?? 0 },
                                         set: { draft.pyramidSteps?[idx].restSeconds = max(0, $0) }
-                                    )
+                                    ),
+                                    minSeconds: 0
                                 )
                             }
                             .padding(.vertical, 4)
@@ -94,18 +93,18 @@ struct QuickEditExerciseSheet: View {
 
                 case .superset, .circuit:
                     Section(draft.type == .circuit ? "Configurazione Circuito" : "Configurazione Superset") {
-                        Stepper(
-                            draft.type == .circuit ? "Giri: \(draft.sets)" : "Round: \(draft.sets)",
+                        NumericInputRow(
+                            title: draft.type == .circuit ? "Giri" : "Round",
                             value: $draft.sets,
-                            in: 1...30
+                            range: 1...30
                         )
-                        durationPickerRow(title: "Recupero fine giro", seconds: $draft.restSeconds)
+                        DurationInputRow(title: "Recupero fine giro", seconds: $draft.restSeconds, minSeconds: 0)
                     }
                     .listRowBackground(AppTheme.card)
 
                 case .reps, .isometry, .cardio:
                     Section("Parametri") {
-                        Stepper("Set: \(draft.sets)", value: $draft.sets, in: 1...30)
+                        NumericInputRow(title: "Set", value: $draft.sets, range: 1...30)
 
                         if draft.type == .reps {
                             Toggle(
@@ -116,7 +115,7 @@ struct QuickEditExerciseSheet: View {
                                 )
                             )
                             if !isMaxTarget(draft.reps) {
-                                Stepper("Ripetizioni: \(draft.reps)", value: $draft.reps, in: 1...300)
+                                NumericInputRow(title: "Ripetizioni", value: $draft.reps, range: 1...300)
                             }
                         } else {
                             Toggle(
@@ -127,7 +126,7 @@ struct QuickEditExerciseSheet: View {
                                 )
                             )
                             if !isMaxTarget(draft.durationSeconds) {
-                                durationPickerRow(title: "Durata", seconds: $draft.durationSeconds)
+                                DurationInputRow(title: "Durata", seconds: $draft.durationSeconds, minSeconds: 1)
                             }
                         }
 
@@ -140,15 +139,10 @@ struct QuickEditExerciseSheet: View {
                                 .frame(maxWidth: 120)
                         }
 
-                        durationPickerRow(title: "Recupero tra Set", seconds: $draft.restSeconds)
+                        DurationInputRow(title: "Recupero tra Set", seconds: $draft.restSeconds, minSeconds: 0)
                     }
                     .listRowBackground(AppTheme.card)
                 }
-
-                Section("Transizione") {
-                    durationPickerRow(title: "Pausa verso esercizio successivo", seconds: $draft.transitionRestSeconds)
-                }
-                .listRowBackground(AppTheme.card)
             }
             .scrollContentBackground(.hidden)
             .background(AppTheme.background.ignoresSafeArea())
@@ -169,32 +163,14 @@ struct QuickEditExerciseSheet: View {
                     .bold()
                     .foregroundStyle(AppTheme.accent)
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fine") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                    .fontWeight(.semibold)
+                }
             }
-        }
-    }
-
-    private func durationPickerRow(title: String, seconds: Binding<Int>) -> some View {
-        let minutesBinding = Binding<Int>(
-            get: { max(0, seconds.wrappedValue) / 60 },
-            set: { seconds.wrappedValue = max(0, $0) * 60 + (max(0, seconds.wrappedValue) % 60) }
-        )
-        let secsBinding = Binding<Int>(
-            get: { max(0, seconds.wrappedValue) % 60 },
-            set: { seconds.wrappedValue = (max(0, seconds.wrappedValue) / 60) * 60 + min(59, max(0, $0)) }
-        )
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(formatDuration(seconds.wrappedValue))
-                    .font(.subheadline.monospacedDigit().weight(.bold))
-                    .foregroundStyle(AppTheme.accentLight)
-            }
-            HStack {
-                Stepper("Min: \(minutesBinding.wrappedValue)", value: minutesBinding, in: 0...120)
-                Stepper("Sec: \(secsBinding.wrappedValue)", value: secsBinding, in: 0...59)
-            }
-            .font(.caption)
         }
     }
 

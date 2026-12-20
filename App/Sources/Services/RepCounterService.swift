@@ -37,21 +37,25 @@ enum RepExerciseProfile: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    static func infer(from exerciseName: String) -> RepExerciseProfile {
+    static func inferSupported(from exerciseName: String) -> RepExerciseProfile? {
         let lower = exerciseName.lowercased()
-        if lower.contains("squat") || lower.contains("affond") || lower.contains("lunge") || lower.contains("leg press") || lower.contains("pressa") {
+        if lower.contains("squat") || lower.contains("affond") || lower.contains("lunge") || lower.contains("bulgar") {
             return .squat
         }
-        if lower.contains("piegament") || lower.contains("push") || lower.contains("panca") || lower.contains("bench") || lower.contains("dip") {
+        if lower.contains("piegament") || lower.contains("pushup") || lower.contains("push-up") || lower.contains("push up") || lower.contains("dip") {
             return .pushup
         }
-        if lower.contains("curl") || lower.contains("trazion") || lower.contains("pull") || lower.contains("chin") || lower.contains("remator") || lower.contains("row") {
+        if lower.contains("trazion") || lower.contains("pullup") || lower.contains("pull-up") || lower.contains("pull up") || lower.contains("chinup") || lower.contains("chin-up") || lower.contains("curl") || lower.contains("remator") {
             return .pullCurl
         }
-        if lower.contains("military") || lower.contains("lento") || lower.contains("spint") || lower.contains("overhead") || lower.contains("shoulder") || lower.contains("alzate") {
+        if lower.contains("military") || lower.contains("lento avanti") || lower.contains("shoulder press") || lower.contains("overhead press") || lower.contains("spinte in alto") {
             return .overhead
         }
-        return .generic
+        return nil
+    }
+
+    static func infer(from exerciseName: String) -> RepExerciseProfile {
+        inferSupported(from: exerciseName) ?? .generic
     }
 }
 
