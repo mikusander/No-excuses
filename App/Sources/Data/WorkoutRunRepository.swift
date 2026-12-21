@@ -155,9 +155,7 @@ enum WorkoutRunRepository {
             inFlight.insert(id)
             defer { inFlight.remove(id) }
             if notes == nil, let remote = item.remoteWorkoutId {
-                let client = try SupabaseManager.shared.requireClient()
-                try await client.from("workout_run").delete().eq("id_utente", value: userId)
-                    .eq("id_workout", value: remote).execute()
+                try await WorkoutHistoryRepository.cache.enqueueDeletion(remote, userId: userId)
             }
             try change(userId) { queue in
                 guard let index = queue.firstIndex(where: { $0.id == id }) else { return }

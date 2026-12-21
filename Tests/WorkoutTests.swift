@@ -12,6 +12,17 @@ struct WorkoutTests {
         #expect(WorkoutLimits.record("2,5") == 2.5)
     }
 
+    @Test func rememberedCorrection() throws {
+        let text = "Squat 4x10"
+        let parsed = SmartWorkoutParser.parse(text)
+        let key = try #require(parsed.sources.values.first)
+        let corrected = Exercise(name: "Squat corretto", sets: 4, reps: 8, autoCountType: "squats")
+        let result = SmartWorkoutParser.parse(text + "\n" + text + "\nSquat 3x10", corrections: [key: corrected])
+        #expect(result.exercises.map(\.reps) == [8, 8, 10])
+        #expect(Set(result.exercises.map(\.id)).count == 3)
+        #expect(result.exercises.first?.autoCountType == nil)
+    }
+
     @Test func importedSelection() {
         let result = SmartWorkoutParser.parse("Squat 4x10\nPanca 3x8")
         #expect(result.exercises.count == 2)
@@ -114,4 +125,43 @@ struct WorkoutTests {
         #expect(template.idScheda < 0)
         #expect(template.exercises.first?.completedSetsRecords == nil)
     }
+    @Test func pyramidDecodesLegacyAndTimedRows() throws {
+        let legacy = try JSONDecoder().decode(PyramidStep.self, from: Data(#"{"reps":12,"rest_seconds":20}"#.utf8))
+        #expect(legacy.type == .reps)
+        #expect(legacy.reps == 12)
+
+        let cardioMeta = WorkoutSchemaAdapter.encodeNoteWithMeta(note: "Ritmo costante", meta: ["exerciseType": "cardio"])
+        let rows: [[String: Any]] = [
+            ["id_esecuzione": 1, "ordine": 1, "id_piramide": 1, "stepindex_piramide": 1, "tipo": "REPS", "reps": 12],
+            ["id_esecuzione": 2, "ordine": 2, "id_piramide": 1, "stepindex_piramide": 2, "tipo": "ISOMETRIA", "durata_secondi": 20],
+            [
+                "id_esecuzione": 3, "ordine": 3, "id_piramide": 1, "stepindex_piramide": 3, "tipo": "ISOMETRIA",
+                "durata_secondi": 45, "note_esercizio": try #require(cardioMeta),
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: rows)
+        let decoded = try JSONDecoder().decode([WorkoutSchemaAdapter.DbEsecuzioneRow].self, from: data)
+        let pyramid = try #require(WorkoutSchemaAdapter.parseDbExerciseRows(decoded).first)
+        let steps = try #require(pyramid.pyramidSteps)
+        #expect(steps.map(\.type) == [.reps, .isometry, .cardio])
+        #expect(steps.map(\.durationSeconds) == [0, 20, 45])
+        #expect(steps.last?.instructionNote == "Ritmo costante")
+        let encoded = try JSONEncoder().encode(pyramid)
+        #expect(try JSONDecoder().decode(Exercise.self, from: encoded) == pyramid)
+    }
+
+    @Test func mixedPyramidMetricsKeepRepsAndSecondsSeparate() {
+        let exercise = Exercise(
+            type: .pyramid, name: "Piramide",
+            pyramidSteps: [
+                PyramidStep(reps: 10, weightKg: 20),
+                PyramidStep(type: .isometry, durationSeconds: 0),
+                PyramidStep(type: .cardio, durationSeconds: 30),
+            ], completedSetsRecords: [nil, 45])
+        let metrics = PeriodicReportEngine.unpack(exercises: [exercise])
+        #expect(metrics.first(where: { !$0.isDurationBased })?.totalVolumeKg == 200)
+        #expect(metrics.first(where: { $0.isDurationBased })?.maxDurationSeconds == 45)
+        #expect(PeriodicReportEngine.estimateSetsAndVolume(for: [exercise]).sets == 3)
+    }
+
 }

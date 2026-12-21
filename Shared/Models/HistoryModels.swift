@@ -220,12 +220,12 @@ struct ExerciseTrendSeries: Identifiable, Equatable, Sendable {
             if hasWeightData {
                 list.append(.weight)
             }
+            if prReps > 0 { list.append(.reps) }
             return list
         }
-        if hasWeightData {
-            return [.weight, .estimated1RM, .volume, .reps]
-        }
-        return [.reps]
+        var list: [ExerciseTrendMetric] = hasWeightData ? [.weight, .estimated1RM, .volume, .reps] : [.reps]
+        if prDurationSeconds > 0 { list.append(.duration) }
+        return list
     }
 
     var primaryMetric: ExerciseTrendMetric {

@@ -4,6 +4,7 @@ struct SmartParseResult: Equatable, Sendable {
     var suggestedTitle: String?
     var exercises: [Exercise]
     var unparsedLines: [String]
+    var sources: [String: String] = [:]
 
     func selected(excluding ids: Set<String>) -> [Exercise] {
         exercises.filter { !ids.contains($0.id) }
@@ -27,7 +28,7 @@ enum SmartWorkoutParser {
         "corda", "jump rope", "tapis", "treadmill", "camminata", "ellittica", "cardio", "hiit", "assault bike",
     ]
 
-    static func parse(_ rawText: String) -> SmartParseResult {
+    static func parse(_ rawText: String, corrections: [String: Exercise] = [:]) -> SmartParseResult {
         let rawLines =
             rawText
             .components(separatedBy: .newlines)
@@ -59,8 +60,23 @@ enum SmartWorkoutParser {
 
         var exercises: [Exercise] = []
 
+        var sources: [String: String] = [:]
         var i = 0
         while i < workingLines.count {
+            let start = i
+            let count = exercises.count
+            defer {
+                if exercises.count > count {
+                    let key = workingLines[start..<i].joined(separator: "\n").lowercased()
+                    let id = exercises[count].id
+                    sources[id] = key
+                    if var corrected = corrections[key] {
+                        corrected.id = id
+                        corrected.autoCountType = nil
+                        exercises[count] = corrected
+                    }
+                }
+            }
             let line = workingLines[i]
 
             // 1. Gruppo A1/A2, B1/B2 consecutivo -> Superset
@@ -143,7 +159,7 @@ enum SmartWorkoutParser {
         return SmartParseResult(
             suggestedTitle: suggestedTitle,
             exercises: exercises,
-            unparsedLines: unparsed
+            unparsedLines: unparsed, sources: sources
         )
     }
 

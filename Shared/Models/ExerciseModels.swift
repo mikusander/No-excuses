@@ -70,6 +70,14 @@ enum SubExerciseType: String, Codable, CaseIterable, Sendable {
     var isDurationBased: Bool {
         self == .isometry || self == .cardio
     }
+
+    var singleExerciseType: ExerciseType {
+        switch self {
+        case .reps: return .reps
+        case .isometry: return .isometry
+        case .cardio: return .cardio
+        }
+    }
 }
 
 enum GroupCategory: String, Codable, Sendable {
@@ -133,20 +141,26 @@ struct SubExercise: Identifiable, Codable, Equatable, Sendable {
 
 struct PyramidStep: Identifiable, Codable, Equatable, Sendable {
     var id: String
+    var type: SubExerciseType
     var reps: Int
+    var durationSeconds: Int
     var restSeconds: Int
     var weightKg: Double?
     var instructionNote: String?
 
     init(
         id: String = UUID().uuidString,
+        type: SubExerciseType = .reps,
         reps: Int = 10,
+        durationSeconds: Int = 0,
         restSeconds: Int = 60,
         weightKg: Double? = nil,
         instructionNote: String? = nil
     ) {
         self.id = id
+        self.type = type
         self.reps = reps
+        self.durationSeconds = durationSeconds
         self.restSeconds = restSeconds
         self.weightKg = weightKg
         self.instructionNote = instructionNote
@@ -154,7 +168,9 @@ struct PyramidStep: Identifiable, Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id
+        case type
         case reps
+        case durationSeconds = "duration_seconds"
         case restSeconds = "rest_seconds"
         case weightKg = "weight_kg"
         case instructionNote = "instruction_note"
@@ -163,10 +179,19 @@ struct PyramidStep: Identifiable, Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        self.type = try container.decodeIfPresent(SubExerciseType.self, forKey: .type) ?? .reps
         self.reps = max(0, try container.decodeIfPresent(Int.self, forKey: .reps) ?? 0)
+        self.durationSeconds = max(0, try container.decodeIfPresent(Int.self, forKey: .durationSeconds) ?? 0)
         self.restSeconds = max(0, try container.decodeIfPresent(Int.self, forKey: .restSeconds) ?? 0)
         self.weightKg = try container.decodeIfPresent(Double.self, forKey: .weightKg)
         self.instructionNote = try container.decodeIfPresent(String.self, forKey: .instructionNote)
+    }
+
+    var targetLabel: String {
+        if type.isDurationBased {
+            return isMaxTarget(durationSeconds) ? "MAX · \(type.displayName)" : "\(formatDuration(durationSeconds)) · \(type.displayName)"
+        }
+        return isMaxTarget(reps) ? "MAX reps" : "\(reps) reps"
     }
 }
 

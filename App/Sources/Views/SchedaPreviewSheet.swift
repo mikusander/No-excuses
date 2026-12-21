@@ -267,7 +267,7 @@ struct SchedaPreviewSheet: View {
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.92))
                             Spacer()
-                            Text(isMaxTarget(step.reps) ? "MAX reps" : "\(step.reps) reps")
+                            Text(step.targetLabel)
                                 .font(.caption.monospacedDigit().weight(.bold))
                                 .foregroundStyle(AppTheme.accentLight)
                             Text("· \(formatWeight(step.weightKg))")

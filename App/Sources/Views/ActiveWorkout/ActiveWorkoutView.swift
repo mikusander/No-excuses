@@ -82,6 +82,7 @@ struct ActiveWorkoutView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
+            PhoneOrientationDelegate.allowLandscape(true)
             store.start()
             UIApplication.shared.isIdleTimerDisabled = true
             let session = store
@@ -90,12 +91,14 @@ struct ActiveWorkoutView: View {
             }
         }
         .onDisappear {
+            PhoneOrientationDelegate.allowLandscape(false)
             UIApplication.shared.isIdleTimerDisabled = false
             voiceCommands.onCommand = nil
             voiceCommands.stopListening()
         }
         .onChange(of: store.isCompleted) { _, completed in
             if completed {
+                PhoneOrientationDelegate.allowLandscape(false)
                 voiceCommands.stopListening()
             }
         }
@@ -106,12 +109,15 @@ struct ActiveWorkoutView: View {
             }
         }
         .sheet(isPresented: $isRepCounterPresented) {
-            if let ex = store.currentExercise {
+            if let profile = store.repCounterProfile, let exercise = store.currentExercise {
+                let setIndex = store.currentSetIndex
+                let exerciseIndex = store.currentExerciseIndex
                 RepCounterSheet(
-                    exerciseName: store.repCounterName ?? ex.name,
-                    targetReps: store.currentTargetRepsForRepCounter,
-                    profile: store.repCounterProfile
+                    exerciseName: exercise.name,
+                    targetReps: exercise.reps,
+                    profile: profile
                 ) { recordedReps in
+                    guard store.currentExerciseIndex == exerciseIndex, store.currentSetIndex == setIndex else { return }
                     store.completeSetFromRepCounter(recordedReps: recordedReps)
                 }
             }
@@ -144,6 +150,10 @@ struct ActiveWorkoutView: View {
                 store.confirmMaxPerformance(value: recorded)
             }
         }
+        .confirmationDialog("Registrare l’intera scheda come completata?", isPresented: $store.confirmFinish, titleVisibility: .visible) {
+            Button("Termina e salva") { Task { await store.finishWorkoutNow() } }
+            Button("Continua", role: .cancel) {}
+        }
         .confirmationDialog(
             "Vuoi uscire dall'allenamento?",
             isPresented: $isExitConfirmationPresented,
@@ -152,6 +162,7 @@ struct ActiveWorkoutView: View {
             Button("Salva ed esci (riprendi più tardi)") {
                 if store.saveAndExit() { onDismiss() }
             }
+            Button("Termina e salva l’intera scheda") { store.confirmFinish = true }
             Button("Abbandona allenamento", role: .destructive) {
                 store.abandonWorkout()
                 onDismiss()

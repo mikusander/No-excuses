@@ -412,6 +412,8 @@ enum WorkoutSaveRepository {
                 let steps = rawEx.pyramidSteps ?? []
                 for (stepIdx, step) in steps.enumerated() {
                     var stepMeta: [String: Any] = [:]
+                    if step.type == .cardio { stepMeta["exerciseType"] = "cardio" }
+                    let timed = step.type.isDurationBased
                     if stepIdx == 0, let parentNote {
                         stepMeta["parentNote"] = parentNote
                     }
@@ -427,9 +429,9 @@ enum WorkoutSaveRepository {
                             restTraEsercizi: transitionRest,
                             pesoKg: toDbWeight(step.weightKg),
                             noteEsercizio: WorkoutSchemaAdapter.encodeNoteWithMeta(note: step.instructionNote, meta: stepMeta),
-                            tipo: "REPS",
-                            reps: max(0, step.reps),
-                            durataSecondi: nil,
+                            tipo: timed ? "ISOMETRIA" : "REPS",
+                            reps: timed ? nil : max(0, step.reps),
+                            durataSecondi: timed ? max(0, step.durationSeconds) : nil,
                             idSuperset: nil,
                             idPiramide: piramide.idPiramide,
                             stepindexPiramide: stepIdx + 1,
@@ -446,7 +448,7 @@ enum WorkoutSaveRepository {
                 let restSeconds = max(0, rawEx.restSeconds)
 
                 var meta: [String: Any] = [:]
-                if let autoCount = rawEx.autoCountType, !autoCount.isEmpty {
+                if rawEx.type == .reps, let autoCount = rawEx.autoCountType, !autoCount.isEmpty {
                     meta["autoCountType"] = autoCount
                 }
                 if rawEx.type == .cardio {

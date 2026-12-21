@@ -204,8 +204,8 @@ extension ActiveWorkoutStore {
         if ex.type == .pyramid, pendingPyramidAdvance {
             let nextStepIdx = currentPyramidStepIndex + 1
             let step = ex.pyramidSteps.flatMap { $0.indices.contains(nextStepIdx) ? $0[nextStepIdx] : nil }
-            let reps = step.map { isMaxTarget($0.reps) ? "MAX reps" : "\($0.reps) reps" } ?? ""
-            return (ex.name, "Step \(nextStepIdx + 1) di \(ex.pyramidSteps?.count ?? 1) · \(reps)", step?.weightKg ?? ex.weightKg)
+            let target = step?.targetLabel ?? ""
+            return (ex.name, "Step \(nextStepIdx + 1) di \(ex.pyramidSteps?.count ?? 1) · \(target)", step?.weightKg ?? ex.weightKg)
         }
         if ex.type == .emom {
             return (ex.name, "Set \(currentSetIndex + 2)/\(ex.sets) · Round 1/\(ex.effectiveEmomRounds)", ex.weightKg)
@@ -223,12 +223,14 @@ extension ActiveWorkoutStore {
         guard let ex = currentExercise else { return false }
         if ex.type == .isometry || ex.type == .cardio { return true }
         if ex.type == .superset { return currentSubExercise?.type.isDurationBased == true }
+        if ex.type == .pyramid { return currentPyramidStep?.type.isDurationBased == true }
         return false
     }
 
     var currentTargetDurationSeconds: Int {
         guard let ex = currentExercise else { return 0 }
         if ex.type == .superset { return max(0, currentSubExercise?.durationSeconds ?? 0) }
+        if ex.type == .pyramid { return max(0, currentPyramidStep?.durationSeconds ?? 0) }
         return max(0, ex.durationSeconds)
     }
 

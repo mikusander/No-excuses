@@ -4,6 +4,7 @@ struct WorkoutHistoryDetailView: View {
     let userId: String
     let runId: String
 
+    @Environment(WorkoutSyncManager.self) private var syncManager
     @Environment(HistoryStore.self) private var historyStore
     @Environment(SchedeStore.self) private var schedeStore
     @Environment(HomeStore.self) private var homeStore
@@ -330,6 +331,11 @@ struct WorkoutHistoryDetailView: View {
             if let records = exercise.completedSetsRecords, records.contains(where: { ($0 ?? 0) > 0 }) {
                 let items = records.enumerated().compactMap { idx, value -> String? in
                     guard let v = value, WorkoutLimits.validRecord(v) else { return nil }
+                    if exercise.type == .pyramid {
+                        guard let steps = exercise.pyramidSteps, steps.indices.contains(idx) else { return nil }
+                        let metric = steps[idx].type.isDurationBased ? formatDuration(Int(v.rounded())) : "\(Int(v.rounded())) reps"
+                        return "Step \(idx + 1): \(metric)"
+                    }
                     if exercise.type == .isometry || exercise.type == .cardio {
                         return "Set \(idx + 1): \(formatDuration(Int(v.rounded())))"
                     }
@@ -352,7 +358,7 @@ struct WorkoutHistoryDetailView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.white.opacity(0.9))
                             Spacer()
-                            Text(isMaxTarget(step.reps) ? "MAX reps" : "\(step.reps) reps")
+                            Text(step.targetLabel)
                                 .font(.caption.monospacedDigit().weight(.bold))
                                 .foregroundStyle(AppTheme.accentLight)
                             Text("· \(formatWeight(step.weightKg))")
@@ -393,7 +399,7 @@ struct WorkoutHistoryDetailView: View {
 
             // Tempi giro circuito cronometro
             if let laps = exercise.lapDurationsSeconds, !laps.isEmpty {
-                let lapStrings = laps.enumerated().map { "Giro \($0.offset + 1): \(formatDuration($0.element))" }
+                let lapStrings = laps.enumerated().map { "Giro \($0.offset + 1): \($0.element > 0 ? formatDuration($0.element) : "—")" }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(lapStrings.joined(separator: " · "))
                         .font(.caption2.monospacedDigit().weight(.semibold))
@@ -507,12 +513,22 @@ struct WorkoutHistoryDetailView: View {
             userId: userId
         )
         Haptics.success()
+        syncHistoryChanges()
+    }
+
+    private func syncHistoryChanges() {
+        syncManager.refreshCounts(userId: userId)
+        guard NetworkMonitor.shared.isOnline else { return }
+        Task {
+            await syncManager.syncAll(userId: userId, schedeStore: schedeStore, homeStore: homeStore, historyStore: historyStore)
+        }
     }
 
     private func deleteCurrentRun(_ run: WorkoutRunDetail) async {
         actionError = nil
         do {
             try await historyStore.deleteRun(run, userId: userId)
+            syncHistoryChanges()
             Haptics.success()
             homeStore.updateDashboard(
                 userId: userId, history: historyStore.runs,

@@ -180,11 +180,20 @@ struct SchedeListView: View {
                                     }
                                 }
                             }
+                            .onMove { offsets, destination in
+                                schedeStore.reorderFolder(from: offsets, to: destination, userId: userId)
+                                homeStore.updateRecommendations(schede: schedeStore.schede, folderState: schedeStore.folderState)
+                            }
+                            .moveDisabled(schedeStore.selectedFolderId == nil || !schedeStore.searchText.isEmpty)
                         }
                     } header: {
                         HStack {
                             Text(selectedSectionTitle)
                             Spacer()
+                            if schedeStore.selectedFolderId != nil && schedeStore.searchText.isEmpty && schedeStore.filteredSchede.count > 1
+                            {
+                                EditButton()
+                            }
                             if schedeStore.isSyncing {
                                 ProgressView().controlSize(.mini).tint(AppTheme.accent)
                             }
@@ -200,6 +209,7 @@ struct SchedeListView: View {
                         }
                     }
                 }
+                .modifier(PhoneBarScroll())
                 .scrollContentBackground(.hidden)
                 .refreshable {
                     await syncManager.syncAll(
@@ -256,7 +266,7 @@ struct SchedeListView: View {
                 )
             }
             .sheet(isPresented: $isSmartImportPresented) {
-                SmartImportSheet(hasExistingExercises: false) { suggestedTitle, imported, _ in
+                SmartImportSheet(userId: userId, hasExistingExercises: false) { suggestedTitle, imported, _ in
                     importedNameForEditor = suggestedTitle
                     importedExercisesForEditor = imported
                     isCreateSchedaPresented = true

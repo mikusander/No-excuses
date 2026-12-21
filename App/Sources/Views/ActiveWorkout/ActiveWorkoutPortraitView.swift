@@ -60,6 +60,8 @@ struct ActiveWorkoutPortraitView: View {
                 }
                 .padding(.horizontal, 16)
 
+                .exerciseSwipe(store)
+
                 // Stage centrale minimale a tutto spazio
                 WorkoutStage {
                     if store.isResting {
@@ -73,7 +75,11 @@ struct ActiveWorkoutPortraitView: View {
                         case .superset:
                             supersetStageView(ex)
                         case .pyramid:
-                            pyramidStageView(ex)
+                            if store.isCurrentTargetDurationBased {
+                                durationStageView(ex)
+                            } else {
+                                pyramidStageView(ex)
+                            }
                         case .isometry, .cardio:
                             durationStageView(ex)
                         case .reps:
@@ -85,6 +91,8 @@ struct ActiveWorkoutPortraitView: View {
                 .padding(.horizontal, 16)
 
                 if !store.isResting {
+                    WorkoutTimeline(store: store, exercise: ex)
+                        .padding(.horizontal, 16)
                     HStack {
                         Text("Prossimo recupero")
                             .font(.caption.weight(.medium))
@@ -129,6 +137,7 @@ struct ActiveWorkoutPortraitView: View {
                         .font(AppTheme.metric(56)).lineLimit(1).minimumScaleFactor(0.48)
                         .foregroundStyle(.white)
                         .contentTransition(.numericText(countsDown: true))
+                        .timerGestures(toggle: store.toggleRestPause, reset: store.restartRest)
                 }
                 .padding(.horizontal, 15)
             }
@@ -173,7 +182,7 @@ struct ActiveWorkoutPortraitView: View {
         }
     }
 
-    // MARK: - EMOM (Minimale, tap immediato senza onLongPressGesture)
+    // MARK: - EMOM
 
     private func emomStageView(_ ex: Exercise) -> some View {
         let isUrgent = store.emomActive && store.emomRoundRemainingSeconds <= 3 && store.emomRoundRemainingSeconds > 0
@@ -191,33 +200,29 @@ struct ActiveWorkoutPortraitView: View {
                         .foregroundStyle(AppTheme.subtleText)
                 }
 
-                Button {
-                    store.toggleEmomTimer()
-                } label: {
-                    VStack(spacing: 8) {
-                        Text(formatDuration(store.emomRoundRemainingSeconds))
-                            .font(AppTheme.metric(74)).lineLimit(1).minimumScaleFactor(0.48)
-                            .foregroundStyle(
-                                store.emomWorkFinished
-                                    ? .green : (isUrgent ? AppTheme.accent : (store.emomActive ? .white : AppTheme.subtleText))
-                            )
-                            .contentTransition(.numericText(countsDown: true))
+                VStack(spacing: 8) {
+                    Text(formatDuration(store.emomRoundRemainingSeconds))
+                        .font(AppTheme.metric(74)).lineLimit(1).minimumScaleFactor(0.48)
+                        .foregroundStyle(
+                            store.emomWorkFinished
+                                ? .green : (isUrgent ? AppTheme.accent : (store.emomActive ? .white : AppTheme.subtleText))
+                        )
+                        .contentTransition(.numericText(countsDown: true))
 
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.08))
-                                Capsule()
-                                    .fill(accentColor)
-                                    .frame(width: max(0, geo.size.width * store.emomRoundProgressRatio))
-                                    .animation(reduceMotion ? nil : .linear(duration: 0.25), value: store.emomRoundProgressRatio)
-                            }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.08))
+                            Capsule()
+                                .fill(accentColor)
+                                .frame(width: max(0, geo.size.width * store.emomRoundProgressRatio))
+                                .animation(reduceMotion ? nil : .linear(duration: 0.25), value: store.emomRoundProgressRatio)
                         }
-                        .frame(height: 5)
                     }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
+                    .frame(height: 5)
                 }
-                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .timerGestures(toggle: store.toggleEmomTimer, reset: store.resetEmomTimer)
+                .accessibilityElement(children: .combine)
                 .accessibilityLabel(store.emomActive ? "Pausa EMOM" : "Avvia EMOM")
                 .accessibilityValue(formatDurationCompact(store.emomRoundRemainingSeconds))
 
@@ -270,42 +275,6 @@ struct ActiveWorkoutPortraitView: View {
             .padding(18)
             .fitnessCard(cornerRadius: 26, borderColor: accentColor.opacity(0.4))
 
-            if ex.effectiveEmomRounds > 1 {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 6) {
-                            ForEach(0..<ex.effectiveEmomRounds, id: \.self) { roundIdx in
-                                let isCurrent = roundIdx == store.currentEmomRoundIndex
-                                let isDone = roundIdx < store.currentEmomRoundIndex
-                                Button {
-                                    store.jumpToEmomRound(roundIdx)
-                                } label: {
-                                    Text("\(roundIdx + 1)")
-                                        .font(.subheadline.bold().monospacedDigit())
-                                        .foregroundStyle(isCurrent ? .black : .white)
-                                        .frame(minWidth: 44, minHeight: 44)
-                                        .background(
-                                            isCurrent ? AppTheme.accent : (isDone ? Color.green.opacity(0.3) : AppTheme.card), in: Capsule()
-                                        )
-                                }
-                                .accessibilityLabel("Round \(roundIdx + 1)")
-                                .accessibilityAddTraits(isCurrent ? .isSelected : [])
-                                .id(roundIdx)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                    }
-                    .onChange(of: store.currentEmomRoundIndex) { _, newValue in
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
-                            proxy.scrollTo(newValue, anchor: .center)
-                        }
-                    }
-                    .onAppear {
-                        proxy.scrollTo(store.currentEmomRoundIndex, anchor: .center)
-                    }
-                }
-            }
         }
     }
 
@@ -321,7 +290,7 @@ struct ActiveWorkoutPortraitView: View {
                 Spacer(minLength: 0)
 
                 Text(isMaxTarget(ex.reps) ? "MAX" : "\(ex.reps)")
-                    .font(.system(size: typeSize.isAccessibilitySize ? 84 : 104, weight: .black, design: .rounded))
+                    .font(.system(size: typeSize.isAccessibilitySize ? 64 : 104, weight: .black, design: .rounded))
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                     .foregroundStyle(isMaxTarget(ex.reps) ? AppTheme.accent : .white)
 
@@ -330,7 +299,7 @@ struct ActiveWorkoutPortraitView: View {
                     .foregroundStyle(AppTheme.subtleText)
 
                 weightPill
-                    .padding(.top, 6)
+                    .padding(.top, typeSize.isAccessibilitySize ? 0 : 6)
 
                 instructionButtonIfNeeded(ex)
 
@@ -340,11 +309,10 @@ struct ActiveWorkoutPortraitView: View {
             .padding(typeSize.isAccessibilitySize ? 10 : 22)
             .fitnessCard(cornerRadius: 28)
 
-            compactSetDots(count: ex.sets, currentIndex: store.currentSetIndex)
         }
     }
 
-    // MARK: - Isometria / Cardio (Tap diretto senza onLongPressGesture)
+    // MARK: - Isometria / Cardio
 
     private func durationStageView(_ ex: Exercise) -> some View {
         let isMax = store.isCurrentTargetMaxDuration
@@ -358,24 +326,18 @@ struct ActiveWorkoutPortraitView: View {
                         .font(.subheadline.monospacedDigit().weight(.bold))
                         .foregroundStyle(AppTheme.accent)
                     Spacer()
-                    Text(ex.type.displayName)
+                    Text(store.currentPyramidStep?.type.displayName ?? ex.type.displayName)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppTheme.subtleText)
                 }
 
                 Spacer(minLength: 0)
 
-                Button {
-                    store.toggleIsometryTimer()
-                } label: {
-                    Text(formatDuration(displaySeconds))
-                        .font(AppTheme.metric(76)).lineLimit(1).minimumScaleFactor(0.48)
-                        .foregroundStyle(isRunning ? .white : AppTheme.subtleText)
-                        .contentTransition(.numericText(countsDown: !isMax))
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                Text(formatDuration(displaySeconds))
+                    .font(AppTheme.metric(76)).lineLimit(1).minimumScaleFactor(0.48)
+                    .foregroundStyle(isRunning ? .white : AppTheme.subtleText)
+                    .contentTransition(.numericText(countsDown: !isMax))
+                    .timerGestures(toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
 
                 WorkoutTimerControls(running: isRunning, toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
 
@@ -390,7 +352,6 @@ struct ActiveWorkoutPortraitView: View {
             .padding(typeSize.isAccessibilitySize ? 10 : 22)
             .fitnessCard(cornerRadius: 28, borderColor: isRunning ? AppTheme.accent.opacity(0.5) : AppTheme.cardBorder)
 
-            compactSetDots(count: ex.sets, currentIndex: store.currentSetIndex)
         }
     }
 
@@ -434,27 +395,19 @@ struct ActiveWorkoutPortraitView: View {
                 }
 
                 if store.isCurrentTargetDurationBased {
-                    Button {
-                        store.toggleIsometryTimer()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: store.isometryActive ? "pause.fill" : "play.fill")
-                            Text(
-                                formatDuration(
-                                    store.isCurrentTargetMaxDuration ? store.isometryStopwatchElapsed : store.isometryRemainingSeconds)
-                            )
-                            .font(.title3.monospacedDigit().weight(.bold))
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .appleSecondaryButtonStyle()
+                    let isMax = store.isCurrentTargetMaxDuration
+                    Text(formatDuration(isMax ? store.isometryStopwatchElapsed : store.isometryRemainingSeconds))
+                        .font(.title3.monospacedDigit().bold())
+                        .timerGestures(toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
+                    WorkoutTimerControls(
+                        running: isMax ? store.isometryStopwatchActive : store.isometryActive,
+                        toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
                 }
             }
             .padding(16)
             .fitnessCard(cornerRadius: 24)
 
             Spacer(minLength: 0)
-            compactSetDots(count: ex.sets, currentIndex: store.currentSetIndex)
         }
     }
 
@@ -477,6 +430,7 @@ struct ActiveWorkoutPortraitView: View {
                 Text(formatDuration(store.circuitStopwatchElapsed))
                     .font(AppTheme.metric(56)).lineLimit(1).minimumScaleFactor(0.48)
                     .foregroundStyle(store.circuitStopwatchActive ? .white : AppTheme.subtleText)
+                    .timerGestures(toggle: store.toggleCircuitStopwatch, reset: store.resetCurrentCircuit)
 
                 Button {
                     store.toggleCircuitStopwatch()
@@ -509,8 +463,9 @@ struct ActiveWorkoutPortraitView: View {
 
                 if !store.circuitLapTimes.isEmpty {
                     Text(
-                        store.circuitLapTimes.enumerated().map { "G\($0.offset + 1) \(formatDuration($0.element))" }.joined(
-                            separator: " · ")
+                        store.circuitLapTimes.enumerated().map { "G\($0.offset + 1) \($0.element > 0 ? formatDuration($0.element) : "—")" }
+                            .joined(
+                                separator: " · ")
                     )
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(AppTheme.subtleText)
@@ -519,14 +474,12 @@ struct ActiveWorkoutPortraitView: View {
             .padding(18)
             .fitnessCard(cornerRadius: 26)
 
-            compactSetDots(count: ex.sets, currentIndex: store.currentSetIndex)
         }
     }
 
     // MARK: - Piramidale
 
     private func pyramidStageView(_ ex: Exercise) -> some View {
-        let steps = ex.pyramidSteps ?? []
         let activeStep = store.currentPyramidStep
         return VStack(spacing: 14) {
             VStack(spacing: 10) {
@@ -551,7 +504,7 @@ struct ActiveWorkoutPortraitView: View {
                     .foregroundStyle(AppTheme.subtleText)
 
                 weightPill
-                    .padding(.top, 6)
+                    .padding(.top, typeSize.isAccessibilitySize ? 0 : 6)
 
                 Spacer(minLength: 0)
             }
@@ -559,7 +512,6 @@ struct ActiveWorkoutPortraitView: View {
             .padding(typeSize.isAccessibilitySize ? 10 : 22)
             .fitnessCard(cornerRadius: 28)
 
-            compactSetDots(count: max(1, steps.count), currentIndex: store.currentPyramidStepIndex)
         }
     }
 
@@ -584,29 +536,6 @@ struct ActiveWorkoutPortraitView: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 4)
-        }
-    }
-
-    @ViewBuilder
-    private func compactSetDots(count: Int, currentIndex: Int) -> some View {
-        let safeCount = max(1, count)
-        if safeCount > 15 {
-            ProgressView(value: Double(currentIndex + 1), total: Double(safeCount))
-                .tint(AppTheme.accent)
-                .accessibilityHidden(true)
-        } else {
-            HStack(spacing: 6) {
-                ForEach(0..<safeCount, id: \.self) { idx in
-                    let isDone = idx < currentIndex
-                    let isCurrent = idx == currentIndex
-                    Capsule()
-                        .fill(isCurrent ? AppTheme.accent : (isDone ? Color.green.opacity(0.85) : Color.white.opacity(0.16)))
-                        .frame(width: isCurrent ? 22 : 7, height: 6)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: currentIndex)
-                }
-            }
-            .padding(.vertical, 2)
-            .accessibilityHidden(true)
         }
     }
 

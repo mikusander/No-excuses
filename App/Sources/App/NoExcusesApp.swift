@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 
 @main
 struct NoExcusesApp: App {
+    @UIApplicationDelegateAdaptor(PhoneOrientationDelegate.self) private var orientationDelegate
     @State private var authStore = AuthStore()
 
     var body: some Scene {
@@ -108,6 +110,30 @@ private struct ConfigurationErrorView: View {
             .padding(24)
             .fitnessCard()
             .padding(24)
+        }
+    }
+}
+
+@MainActor
+final class PhoneOrientationDelegate: NSObject, UIApplicationDelegate {
+    private static var allowed: UIInterfaceOrientationMask = .portrait
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        Self.allowed
+    }
+
+    static func allowLandscape(_ enabled: Bool) {
+        let mask: UIInterfaceOrientationMask = enabled ? .allButUpsideDown : .portrait
+        guard allowed != mask else { return }
+        allowed = mask
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            guard var controller = scene.keyWindow?.rootViewController else { continue }
+            controller.setNeedsUpdateOfSupportedInterfaceOrientations()
+            while let presented = controller.presentedViewController {
+                controller = presented
+                controller.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+            if !enabled { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
         }
     }
 }

@@ -34,6 +34,12 @@ final class WorkoutSyncManager {
 
     func refreshCounts(userId: String) {
         pendingWorkoutsCount = WorkoutRunRepository.pendingQueueCount(userId: userId)
+        do { pendingWorkoutsCount += try WorkoutHistoryRepository.pendingDeletions(userId).count } catch {
+            lastSyncError = "Coda delle eliminazioni non leggibile."
+        }
+        do { pendingWorkoutsCount += try WorkoutHistoryRepository.pendingNotes(userId).count } catch {
+            lastSyncError = "Coda delle note non leggibile."
+        }
         do { pendingSchedeMutationsCount = try Self.pending(userId).count } catch { lastSyncError = "Coda delle schede non leggibile." }
     }
 
@@ -98,7 +104,14 @@ final class WorkoutSyncManager {
                 let state = FolderRepository.loadState(userId: userId)
                 let folder = FolderRepository.folderForScheda(schedaId: local, state: state)
                 _ = FolderRepository.cleanupDeletedScheda(schedaId: local, userId: userId)
-                _ = FolderRepository.assignScheda(schedaId: remote, to: folder, userId: userId)
+                var assigned = FolderRepository.assignScheda(schedaId: remote, to: folder, userId: userId)
+                if let folder, let idx = assigned.folders.firstIndex(where: { $0.id == folder }),
+                    let order = state.folders.first(where: { $0.id == folder })?.schedeOrder, order.contains(String(local))
+                {
+                    assigned.folders[idx].schedeOrder = order.map { $0 == String(local) ? String(remote) : $0 }
+                    assigned.folders[idx].updatedAt = ISO8601DateFormatter.supabase.string(from: Date())
+                    FolderRepository.saveState(assigned, userId: userId)
+                }
                 OfflineSchedeStore.remove(schedaId: local, userId: userId)
             }
             OfflineSchedeStore.upsert(saved, userId: userId)
@@ -151,6 +164,8 @@ final class WorkoutSyncManager {
                 }
             }
         } catch { lastSyncError = error.localizedDescription }
+        do { try await WorkoutHistoryRepository.flushDeletions(userId: userId) } catch { lastSyncError = error.localizedDescription }
+        do { try await WorkoutHistoryRepository.flushNotes(userId: userId) } catch { lastSyncError = error.localizedDescription }
         do { try await WorkoutRunRepository.flushOfflineQueue(userId: userId) } catch { lastSyncError = error.localizedDescription }
         guard !Task.isCancelled else { return }
         await schedeStore.loadAndSync(userId: userId)

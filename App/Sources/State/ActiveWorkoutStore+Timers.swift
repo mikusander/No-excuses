@@ -63,20 +63,10 @@ extension ActiveWorkoutStore {
         persistCheckpoint(force: true)
     }
 
-    func jumpToEmomRound(_ roundIndex: Int) {
-        guard let ex = currentExercise, ex.type == .emom else { return }
-        Haptics.light()
-        stopEmomTimer()
-        emomWorkFinished = false
-        currentEmomRoundIndex = min(max(0, roundIndex), ex.effectiveEmomRounds - 1)
-        emomRoundRemainingSeconds = ex.effectiveEmomRoundDuration
-        startOrUpdateLiveActivity()
-        persistCheckpoint(force: true)
-    }
-
     // MARK: - Isometria / Cardio
 
     func toggleIsometryTimer() {
+        guard !isResting, isCurrentTargetDurationBased, pendingMaxRecordRequest == nil else { return }
         Haptics.light()
         if isCurrentTargetMaxDuration {
             if isometryStopwatchActive {

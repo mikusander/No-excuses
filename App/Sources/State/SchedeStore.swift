@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 @MainActor
 @Observable
@@ -24,7 +25,7 @@ final class SchedeStore {
 
         let baseList: [Scheda]
         if let selectedFolderId {
-            baseList = schede.filter { folderState.assignments[String($0.idScheda)] == selectedFolderId }
+            baseList = FolderRepository.orderedSchede(folderId: selectedFolderId, schede: schede, state: folderState)
         } else {
             baseList = schede
         }
@@ -99,6 +100,22 @@ final class SchedeStore {
     }
 
     // MARK: - Cartelle
+
+    func reorderFolder(from offsets: IndexSet, to destination: Int, userId: String) {
+        guard let id = selectedFolderId, searchText.isEmpty,
+            let index = folderState.folders.firstIndex(where: { $0.id == id })
+        else { return }
+        var order = filteredSchede.map { String($0.idScheda) }
+        order.move(fromOffsets: offsets, toOffset: destination)
+        folderState.folders[index].schedeOrder = order
+        folderState.folders[index].updatedAt = ISO8601DateFormatter.supabase.string(from: Date())
+        FolderRepository.saveState(folderState, userId: userId)
+        Task {
+            if !(await FolderRepository.pushToCloud(userId: userId)) {
+                errorMessage = "Ordine salvato sul dispositivo. Sincronizzazione delle cartelle incompleta."
+            }
+        }
+    }
 
     func createFolder(name: String, color: String = "#FF5E00", userId: String) async {
         folderState = FolderRepository.createFolder(name: name, color: color, userId: userId)

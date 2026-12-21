@@ -22,6 +22,14 @@ enum FolderRepository {
         return state.folders.contains(where: { $0.id == folderId }) ? folderId : nil
     }
 
+    static func orderedSchede(folderId: String, schede: [Scheda], state: FolderLocalState) -> [Scheda] {
+        let members = schede.filter { state.assignments[String($0.idScheda)] == folderId }
+        guard let order = state.folders.first(where: { $0.id == folderId })?.schedeOrder else { return members }
+        var remaining = Dictionary(members.map { (String($0.idScheda), $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = order.compactMap { remaining.removeValue(forKey: $0) }
+        return ordered + members.filter { remaining[String($0.idScheda)] != nil }
+    }
+
     /// Restituisce la prossima scheda in sequenza ciclica nella cartella dopo `lastSchedaId`.
     static func nextSchedaInFolder(
         folderId: String,
@@ -29,22 +37,7 @@ enum FolderRepository {
         schede: [Scheda],
         state: FolderLocalState
     ) -> Scheda? {
-        let inFolder = schede.filter { state.assignments[String($0.idScheda)] == folderId }
-        guard !inFolder.isEmpty else { return nil }
-        if inFolder.count == 1 { return inFolder.first }
-
-        let folder = state.folders.first(where: { $0.id == folderId })
-        let ordered: [Scheda]
-        if let customOrder = folder?.schedeOrder, !customOrder.isEmpty {
-            let map = Dictionary(inFolder.map { (String($0.idScheda), $0) }, uniquingKeysWith: { first, _ in first })
-            var result: [Scheda] = customOrder.compactMap { map[$0] }
-            let included = Set(result.map(\.idScheda))
-            result.append(contentsOf: inFolder.filter { !included.contains($0.idScheda) })
-            ordered = result
-        } else {
-            ordered = inFolder
-        }
-
+        let ordered = orderedSchede(folderId: folderId, schede: schede, state: state)
         if let idx = ordered.firstIndex(where: { $0.idScheda == lastSchedaId }) {
             let nextIdx = (idx + 1) % ordered.count
             return ordered[nextIdx]

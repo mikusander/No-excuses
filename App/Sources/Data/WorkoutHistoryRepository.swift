@@ -119,7 +119,71 @@ enum WorkoutHistoryRepository {
 
     static let cache = Cache()
 
+    private static func deletionFile(_ userId: String) -> String {
+        "pending_run_deletions_\(userId).json"
+    }
+
+    static func pendingDeletions(_ userId: String) throws -> Set<Int> {
+        try AppGroupStore.read(Set<Int>.self, fileName: deletionFile(userId)) ?? []
+    }
+
+    private static func notesFile(_ userId: String) -> String {
+        "pending_run_notes_\(userId).json"
+    }
+
+    static func pendingNotes(_ userId: String) throws -> [Int: [String]] {
+        try AppGroupStore.read([Int: [String]].self, fileName: notesFile(userId)) ?? [:]
+    }
+
+    private static func withPendingNotes(_ run: WorkoutRunDetail, texts: [String]) -> WorkoutRunDetail {
+        var updated = run
+        updated.notes = texts.enumerated().map { index, text in
+            WorkoutRunNote(id: "\(run.id)-note-\(index)", testo: text)
+        }
+        updated.isPendingOfflineSync = true
+        return updated
+    }
+
     actor Cache {
+        func enqueueNotes(_ texts: [String], id: Int, userId: String) throws {
+            guard id > 0, try !pendingDeletions(userId).contains(id) else {
+                throw AppDataError.invalidData("Sessione non disponibile.")
+            }
+            var queue = try pendingNotes(userId)
+            queue[id] = texts
+            try AppGroupStore.write(queue, fileName: notesFile(userId))
+        }
+
+        func acknowledgeNotes(_ texts: [String], id: Int, notes: [WorkoutRunNote], userId: String) throws {
+            var queue = try pendingNotes(userId)
+            guard queue[id] == texts else { return }
+            var cached = cloudRuns(userId)
+            if let index = cached.firstIndex(where: { $0.idWorkout == id }) {
+                cached[index].notes = notes
+                cached[index].isPendingOfflineSync = false
+                try AppGroupStore.write(cached, fileName: cacheFileName(userId: userId))
+            }
+            queue[id] = nil
+            try AppGroupStore.write(queue, fileName: notesFile(userId))
+        }
+
+        func enqueueDeletion(_ id: Int, userId: String) throws {
+            guard id > 0 else { throw AppDataError.invalidData("Sessione non valida.") }
+            var ids = try pendingDeletions(userId)
+            ids.insert(id)
+            try AppGroupStore.write(ids, fileName: deletionFile(userId))
+        }
+
+        func acknowledgeDeletion(_ id: Int, userId: String) throws {
+            let remaining = cloudRuns(userId).filter { $0.idWorkout != id }
+            try AppGroupStore.write(remaining, fileName: cacheFileName(userId: userId))
+            var ids = try pendingDeletions(userId)
+            var queue = try pendingNotes(userId)
+            if queue.removeValue(forKey: id) != nil { try AppGroupStore.write(queue, fileName: notesFile(userId)) }
+            ids.remove(id)
+            try AppGroupStore.write(ids, fileName: deletionFile(userId))
+        }
+
         private func cloudRuns(_ userId: String) -> [WorkoutRunDetail] {
             AppGroupStore.load([WorkoutRunDetail].self, fileName: cacheFileName(userId: userId)) ?? []
         }
@@ -133,12 +197,6 @@ enum WorkoutHistoryRepository {
             return (mergeWithOfflineQueue(cloudRuns: runs, userId: userId), saved)
         }
 
-        func update(id: Int, run: WorkoutRunDetail?, userId: String) {
-            var cached = cloudRuns(userId)
-            guard let index = cached.firstIndex(where: { $0.idWorkout == id }) else { return }
-            if let run { cached[index] = run } else { cached.remove(at: index) }
-            AppGroupStore.save(cached, fileName: cacheFileName(userId: userId))
-        }
     }
 
     static func fetchRuns(userId: String) async throws -> [WorkoutRunDetail] {
@@ -200,13 +258,17 @@ enum WorkoutHistoryRepository {
             )
         }
 
-        let insertedNotes = try await replaceNotes(workoutId: idWorkout, texts: taggedTexts)
+        try await cache.enqueueNotes(taggedTexts, id: idWorkout, userId: userId)
+        return withPendingNotes(run, texts: taggedTexts)
+    }
 
-        var updatedRun = run
-        updatedRun.notes = insertedNotes
-
-        await cache.update(id: idWorkout, run: updatedRun, userId: userId)
-        return updatedRun
+    static func flushNotes(userId: String) async throws {
+        for (id, texts) in try pendingNotes(userId) {
+            try Task.checkCancellation()
+            guard try !pendingDeletions(userId).contains(id) else { continue }
+            let notes = try await replaceNotes(workoutId: id, texts: texts)
+            try await cache.acknowledgeNotes(texts, id: id, notes: notes, userId: userId)
+        }
     }
 
     /// Inserisce prima i testi mancanti e cancella solo gli ID superati.
@@ -245,14 +307,19 @@ enum WorkoutHistoryRepository {
 
         guard let idWorkout = run.idWorkout else { return }
 
-        let client = try SupabaseManager.shared.requireClient()
-        try await client
-            .from("workout_run")
-            .delete()
-            .eq("id_workout", value: idWorkout)
-            .execute()
+        try await cache.enqueueDeletion(idWorkout, userId: userId)
+    }
 
-        await cache.update(id: idWorkout, run: nil, userId: userId)
+    static func flushDeletions(userId: String) async throws {
+        for id in try pendingDeletions(userId) {
+            try Task.checkCancellation()
+            let client = try SupabaseManager.shared.requireClient()
+            try await client.from("workout_run").delete()
+                .eq("id_utente", value: userId)
+                .eq("id_workout", value: id)
+                .execute()
+            try await cache.acknowledgeDeletion(id, userId: userId)
+        }
     }
 
     // MARK: - Helpers
@@ -284,10 +351,14 @@ enum WorkoutHistoryRepository {
             )
         }
 
-        let pendingIds = Set(queue.compactMap(\.remoteWorkoutId))
+        let pendingIds = Set(queue.compactMap(\.remoteWorkoutId)).union((try? pendingDeletions(userId)) ?? [])
+        let edits = (try? pendingNotes(userId)) ?? [:]
         let visible = cloudRuns.filter { run in
             guard let id = run.idWorkout else { return true }
             return !pendingIds.contains(id)
+        }.map { run in
+            guard let id = run.idWorkout, let texts = edits[id] else { return run }
+            return withPendingNotes(run, texts: texts)
         }
         return (pendingRuns + visible)
             .map { ($0, $0.executionDate ?? .distantPast) }

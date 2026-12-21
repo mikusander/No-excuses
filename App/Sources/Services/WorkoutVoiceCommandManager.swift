@@ -9,7 +9,8 @@ enum WorkoutVoiceCommand: String, Sendable {
     case addRestTime
     case nextExercise
     case previousExercise
-    case toggleTimer
+    case previousPosition, resetTimer
+    case startTimer, pauseTimer, finishWorkout
 
     var displayLabel: String {
         switch self {
@@ -18,7 +19,11 @@ enum WorkoutVoiceCommand: String, Sendable {
         case .addRestTime: return "+15s Recupero"
         case .nextExercise: return "Esercizio Successivo"
         case .previousExercise: return "Esercizio Precedente"
-        case .toggleTimer: return "Pausa / Avvia Timer"
+        case .previousPosition: return "Indietro"
+        case .resetTimer: return "Azzera timer"
+        case .startTimer: return "Avvia timer"
+        case .pauseTimer: return "Pausa timer"
+        case .finishWorkout: return "Termina allenamento"
         }
     }
 }
@@ -32,6 +37,9 @@ final class WorkoutVoiceCommandManager {
     var lastTranscriptSnippet: String = ""
     var errorMessage: String?
 
+    @ObservationIgnored
+    var onDictation: ((String) -> Void)?
+    @ObservationIgnored var onNewSegment: (() -> Void)?
     @ObservationIgnored
     var onCommand: ((WorkoutVoiceCommand) -> Void)?
 
@@ -119,6 +127,7 @@ final class WorkoutVoiceCommandManager {
         generation = token
         teardownEngine()
         lastProcessedCharCount = 0
+        onNewSegment?()
 
         WorkoutAudioManager.shared.isVoiceRecognitionActive = true
         do {
@@ -212,6 +221,11 @@ final class WorkoutVoiceCommandManager {
     private func handleTranscript(_ fullText: String, isFinal: Bool) {
         guard shouldKeepListening else { return }
 
+        if let onDictation {
+            onDictation(fullText)
+            if isFinal { scheduleSessionRestart() }
+            return
+        }
         let lowered = fullText.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !lowered.isEmpty else { return }
 
@@ -248,19 +262,24 @@ final class WorkoutVoiceCommandManager {
         }
     }
 
-    private func detectCommand(in text: String) -> WorkoutVoiceCommand? {
+    func detectCommand(in transcript: String) -> WorkoutVoiceCommand? {
+        let text = transcript.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
         // Ordine dal più specifico al più generico
         let rules: [(WorkoutVoiceCommand, [String])] = [
             (.nextExercise, ["prossimo esercizio", "esercizio successivo"]),
-            (.previousExercise, ["esercizio precedente", "indietro"]),
+            (.previousExercise, ["esercizio precedente"]),
+            (.previousPosition, ["indietro", "set precedente", "round precedente", "step precedente"]),
+            (.resetTimer, ["azzera", "reset", "riavvia timer"]),
             (.skipRest, ["salta recupero", "salta", "riparti", "via"]),
             (.addRestTime, ["più tempo", "piu tempo", "aggiungi", "più quindici", "piu quindici", "più trenta", "piu trenta"]),
-            (.toggleTimer, ["pausa", "ferma", "avvia", "inizia"]),
+            (.finishWorkout, ["termina allenamento", "fine allenamento", "termina allenamento ora"]),
+            (.startTimer, ["avvia", "inizia"]),
+            (.pauseTimer, ["pausa", "ferma", "stop"]),
             (.completePrimary, ["fine set", "completato", "fatto", "finito", "avanti", "prossimo"]),
         ]
 
         for (cmd, keywords) in rules {
-            if keywords.contains(where: { text.contains($0) }) {
+            if keywords.contains(where: { (" " + text + " ").contains(" " + $0 + " ") }) {
                 return cmd
             }
         }

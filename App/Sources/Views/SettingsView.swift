@@ -163,6 +163,10 @@ struct SettingsView: View {
                     .listRowBackground(AppTheme.card)
 
                     // Notifiche iPhone
+                    Section("Importazione") {
+                        NavigationLink("Correzioni salvate") { ImportCorrectionList(userId: userId) }
+                    }
+
                     Section("Notifiche iPhone") {
                         Toggle(
                             isOn: Binding(
@@ -247,6 +251,7 @@ struct SettingsView: View {
                     }
                     .listRowBackground(AppTheme.card)
                 }
+                .modifier(PhoneBarScroll())
                 .scrollContentBackground(.hidden)
             }
             .navigationTitle("Opzioni")

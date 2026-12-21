@@ -157,7 +157,12 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
                 if let w = step.weightKg ?? exercise.weightKg, w.isFinite, w > 0 {
                     parts.append(formatWeightVoice(w))
                 }
-                parts.append(step.reps > 0 ? "\(step.reps) ripetizioni" : "ripetizioni a sfinimento")
+                if step.type.isDurationBased {
+                    parts.append(step.type.displayName)
+                    parts.append(step.durationSeconds > 0 ? formatDurationVoice(step.durationSeconds) : "a sfinimento")
+                } else {
+                    parts.append(step.reps > 0 ? "\(step.reps) ripetizioni" : "ripetizioni a sfinimento")
+                }
             }
             parts.append("Step \(pyramidStepIndex + 1) di \(max(1, steps.count))")
 

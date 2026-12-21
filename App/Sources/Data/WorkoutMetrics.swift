@@ -1,6 +1,15 @@
 import Foundation
 
 extension PeriodicReportEngine {
+    private static func setSummary(_ exercise: Exercise, target: Int) -> (total: Int, best: Int) {
+        let sets = max(1, exercise.sets)
+        let values = validPositiveRecords(exercise.completedSetsRecords.map { Array($0.prefix(sets)) })
+            .map { Int($0.rounded()) }
+        let missing = sets - values.count
+        let fallback = missing > 0 ? max(0, target) : 0
+        return (values.reduce(0, +) + missing * fallback, max(values.max() ?? 0, fallback))
+    }
+
     struct UnpackedEntry: Sendable {
         let rawName: String
         let normalizedName: String
@@ -26,19 +35,7 @@ extension PeriodicReportEngine {
                 let name = sanitizedName(ex.name, fallbackIndex: index)
                 let sets = max(1, ex.sets)
                 let weight = positiveWeight(ex.weightKg)
-                let records = validPositiveRecords(ex.completedSetsRecords)
-
-                let totalReps: Int
-                let bestSetReps: Int
-                if isMaxTarget(ex.reps), !records.isEmpty {
-                    let intReps = records.map { Int($0.rounded()) }
-                    totalReps = intReps.reduce(0, +)
-                    bestSetReps = intReps.max() ?? 0
-                } else {
-                    let r = max(0, ex.reps)
-                    totalReps = r * sets
-                    bestSetReps = r
-                }
+                let (totalReps, bestSetReps) = setSummary(ex, target: ex.reps)
 
                 let volume = weight.map { $0 * Double(totalReps) } ?? 0
                 let e1rm = epley1RM(weightKg: weight, reps: bestSetReps)
@@ -62,15 +59,7 @@ extension PeriodicReportEngine {
                 let name = sanitizedName(ex.name, fallbackIndex: index)
                 let sets = max(1, ex.sets)
                 let weight = positiveWeight(ex.weightKg)
-                let records = validPositiveRecords(ex.completedSetsRecords)
-                let maxDur: Int
-                if isMaxTarget(ex.durationSeconds), !records.isEmpty {
-                    maxDur = Int((records.max() ?? 0).rounded())
-                } else if !records.isEmpty {
-                    maxDur = max(ex.durationSeconds, Int((records.max() ?? 0).rounded()))
-                } else {
-                    maxDur = max(0, ex.durationSeconds)
-                }
+                let maxDur = setSummary(ex, target: ex.durationSeconds).best
 
                 entries.append(
                     UnpackedEntry(
@@ -111,44 +100,54 @@ extension PeriodicReportEngine {
                     continue
                 }
 
-                var maxW: Double?
-                var best1RM: Double?
-                var totalVol: Double = 0
-                var totalReps = 0
-                var bestSingleReps = 0
+                let records = ex.completedSetsRecords ?? []
+                let normalized = WorkoutNoteParser.normalizeName(name)
+                for timed in [false, true] {
+                    var count = 0
+                    var maxWeight: Double?
+                    var best1RM: Double?
+                    var volume = 0.0
+                    var totalReps = 0
+                    var bestReps = 0
+                    var maxDuration = 0
 
-                for (stepIndex, step) in steps.enumerated() {
-                    let stepW = positiveWeight(step.weightKg ?? ex.weightKg)
-                    let records = ex.completedSetsRecords ?? []
-                    let actual = records.indices.contains(stepIndex) ? records[stepIndex] : nil
-                    let r =
-                        isMaxTarget(step.reps)
-                        ? (actual.flatMap { WorkoutLimits.validRecord($0) ? Int($0.rounded()) : nil } ?? 0) : step.reps
-                    totalReps += r
-                    bestSingleReps = max(bestSingleReps, r)
-                    if let stepW {
-                        maxW = max(maxW ?? 0, stepW)
-                        totalVol += stepW * Double(r)
-                        if let candidate = epley1RM(weightKg: stepW, reps: r) {
-                            best1RM = max(best1RM ?? 0, candidate)
+                    for (stepIndex, step) in steps.enumerated() where step.type.isDurationBased == timed {
+                        count += 1
+                        let weight = positiveWeight(step.weightKg ?? ex.weightKg)
+                        if let weight { maxWeight = max(maxWeight ?? 0, weight) }
+                        let recorded = records.indices.contains(stepIndex) ? records[stepIndex] : nil
+                        let actual = recorded.flatMap { WorkoutLimits.validRecord($0) ? Int($0.rounded()) : nil } ?? 0
+                        if timed {
+                            maxDuration = max(maxDuration, actual > 0 ? actual : max(0, step.durationSeconds))
+                        } else {
+                            let reps = actual > 0 ? actual : max(0, step.reps)
+                            totalReps += reps
+                            bestReps = max(bestReps, reps)
+                            if let weight {
+                                volume += weight * Double(reps)
+                                if let candidate = epley1RM(weightKg: weight, reps: reps) {
+                                    best1RM = max(best1RM ?? 0, candidate)
+                                }
+                            }
                         }
                     }
-                }
 
-                entries.append(
-                    UnpackedEntry(
-                        rawName: name,
-                        normalizedName: WorkoutNoteParser.normalizeName(name),
-                        exerciseIndex: index,
-                        setsCount: steps.count,
-                        isDurationBased: false,
-                        maxWeightKg: maxW,
-                        estimated1RM: best1RM,
-                        totalVolumeKg: totalVol,
-                        totalReps: totalReps,
-                        bestSingleSetReps: bestSingleReps,
-                        maxDurationSeconds: 0
-                    ))
+                    guard count > 0 else { continue }
+                    entries.append(
+                        UnpackedEntry(
+                            rawName: name,
+                            normalizedName: normalized,
+                            exerciseIndex: index,
+                            setsCount: count,
+                            isDurationBased: timed,
+                            maxWeightKg: maxWeight,
+                            estimated1RM: best1RM,
+                            totalVolumeKg: volume,
+                            totalReps: totalReps,
+                            bestSingleSetReps: bestReps,
+                            maxDurationSeconds: maxDuration
+                        ))
+                }
 
             case .emom:
                 // Mantiene rigorosamente separati Set (ex.sets) e Round (ex.effectiveEmomRounds)

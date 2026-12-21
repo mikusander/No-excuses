@@ -397,7 +397,9 @@ enum WorkoutSchemaAdapter {
                     let stepIdx = max(0, row.stepindexPiramide ?? (group.steps.count + 1))
                     let step = PyramidStep(
                         id: "pyr-step-\(row.idEsecuzione)",
+                        type: rowSubType,
                         reps: max(0, row.reps ?? 0),
+                        durationSeconds: max(0, row.durataSecondi ?? 0),
                         restSeconds: max(0, row.restSecondi ?? 0),
                         weightKg: roundWeight(row.pesoKg),
                         instructionNote: cleanNote

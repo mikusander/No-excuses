@@ -103,6 +103,7 @@ struct WorkoutHistoryView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                 }
+                .modifier(PhoneBarScroll())
                 .refreshable {
                     await syncManager.syncAll(
                         userId: userId,
@@ -132,7 +133,9 @@ struct WorkoutHistoryView: View {
                     Task { await deleteRun(run) }
                 }
             } message: { run in
-                Text("La sessione \"\(run.displayName)\" e le relative note saranno eliminate definitivamente.")
+                Text(
+                    "La sessione \"\(run.displayName)\" e le relative note saranno eliminate definitivamente. Se sei offline, la modifica sarà sincronizzata al ritorno della rete."
+                )
             }
             .task(id: userId) {
                 if historyStore.runs.isEmpty {
@@ -253,10 +256,14 @@ struct WorkoutHistoryView: View {
         actionError = nil
         do {
             try await historyStore.deleteRun(run, userId: userId)
+            syncManager.refreshCounts(userId: userId)
             Haptics.success()
             homeStore.updateDashboard(
                 userId: userId, history: historyStore.runs,
                 schede: schedeStore.schede, folderState: schedeStore.folderState)
+            if NetworkMonitor.shared.isOnline {
+                await syncManager.syncAll(userId: userId, schedeStore: schedeStore, homeStore: homeStore, historyStore: historyStore)
+            }
         } catch {
             Haptics.error()
             actionError = "Impossibile eliminare la sessione: \(error.localizedDescription)"

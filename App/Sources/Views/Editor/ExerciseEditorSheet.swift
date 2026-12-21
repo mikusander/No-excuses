@@ -1,6 +1,43 @@
 import SwiftUI
 
 struct ExerciseEditorSheet: View {
+    private enum Structure: String, CaseIterable {
+        case single, emom, pyramid, superset, circuit
+
+        init(_ type: ExerciseType) {
+            switch type {
+            case .reps, .isometry, .cardio: self = .single
+            case .emom: self = .emom
+            case .pyramid: self = .pyramid
+            case .superset: self = .superset
+            case .circuit: self = .circuit
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .single: return "Normale"
+            case .emom: return "EMOM"
+            case .pyramid: return "Piramidale"
+            case .superset: return "Superset"
+            case .circuit: return "Circuito"
+            }
+        }
+
+        func exerciseType(singleMode: SubExerciseType) -> ExerciseType {
+            switch self {
+            case .single: return singleMode.singleExerciseType
+            case .emom: return .emom
+            case .pyramid: return .pyramid
+            case .superset: return .superset
+            case .circuit: return .circuit
+            }
+        }
+    }
+
+    let liveTemplate: Binding<Bool>?
+    let minimumSets: Int
+    let minimumRounds: Int
     let isNew: Bool
     let suggestionsProvider: (String) -> [Exercise]
     let onSave: (Exercise) -> Void
@@ -15,9 +52,15 @@ struct ExerciseEditorSheet: View {
     init(
         exercise: Exercise,
         isNew: Bool,
+        liveTemplate: Binding<Bool>? = nil,
+        minimumSets: Int = 1,
+        minimumRounds: Int = 1,
         suggestionsProvider: @escaping (String) -> [Exercise],
         onSave: @escaping (Exercise) -> Void
     ) {
+        self.liveTemplate = liveTemplate
+        self.minimumSets = minimumSets
+        self.minimumRounds = minimumRounds
         self.isNew = isNew
         self.suggestionsProvider = suggestionsProvider
         self.onSave = onSave
@@ -28,22 +71,32 @@ struct ExerciseEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                // Tipo Esercizio
-                Section("Tipo di Esercizio") {
-                    Picker(
-                        "Modalità",
-                        selection: Binding(
-                            get: { draft.type },
-                            set: { convertExercise(to: $0) }
-                        )
-                    ) {
-                        ForEach(ExerciseType.allCases, id: \.self) { type in
-                            Label(type.displayName, systemImage: type.systemImage).tag(type)
-                        }
+                if let liveTemplate {
+                    Section {
+                        Toggle("Aggiorna anche la scheda salvata", isOn: liveTemplate)
+                        DurationInputRow(title: "Pausa dopo l’esercizio", seconds: $draft.transitionRestSeconds)
+                    } footer: {
+                        Text("Durante il workout la struttura e le modalità restano fisse per conservare i risultati.")
                     }
-                    .pickerStyle(.menu)
+                    .listRowBackground(AppTheme.card)
+                } else {
+                    Section("Struttura dell’esercizio") {
+                        Picker(
+                            "Struttura",
+                            selection: Binding(
+                                get: { Structure(draft.type) },
+                                set: { convertExercise(to: $0.exerciseType(singleMode: currentMode)) }
+                            )
+                        ) {
+                            ForEach(Structure.allCases, id: \.self) { structure in
+                                Text(structure.label).tag(structure)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                    .listRowBackground(AppTheme.card)
+
                 }
-                .listRowBackground(AppTheme.card)
 
                 // Sezioni specifiche per tipologia
                 switch draft.type {
@@ -97,9 +150,14 @@ struct ExerciseEditorSheet: View {
     @ViewBuilder
     private var singleExerciseSections: some View {
         Section("Dettagli") {
+            modePicker(
+                selection: Binding(
+                    get: { currentMode },
+                    set: { convertExercise(to: $0.singleExerciseType) }
+                ))
             TextField("Nome esercizio (es. Panca Piana)", text: $draft.name)
                 .onChange(of: draft.name) { _, newValue in
-                    suggestions = suggestionsProvider(newValue)
+                    suggestions = suggestionsProvider(newValue).filter { $0.type == draft.type }
                     validationError = nil
                 }
 
@@ -111,7 +169,6 @@ struct ExerciseEditorSheet: View {
                     ForEach(suggestions) { item in
                         Button {
                             draft.name = item.name
-                            draft.type = item.type
                             draft.sets = item.sets
                             draft.reps = item.reps
                             draft.durationSeconds = item.durationSeconds
@@ -150,31 +207,9 @@ struct ExerciseEditorSheet: View {
         .listRowBackground(AppTheme.card)
 
         Section("Parametri") {
-            NumericInputRow(title: "Set", value: $draft.sets, range: 1...50)
+            NumericInputRow(title: "Set", value: $draft.sets, range: WorkoutLimits.liveRange(minimum: minimumSets, maximum: 50))
 
-            if draft.type == .reps {
-                Toggle(
-                    "A sfinimento (MAX)",
-                    isOn: Binding(
-                        get: { isMaxTarget(draft.reps) },
-                        set: { draft.reps = $0 ? 0 : 10 }
-                    )
-                )
-                if !isMaxTarget(draft.reps) {
-                    NumericInputRow(title: "Ripetizioni", value: $draft.reps, range: 1...300)
-                }
-            } else {
-                Toggle(
-                    "A sfinimento (MAX)",
-                    isOn: Binding(
-                        get: { isMaxTarget(draft.durationSeconds) },
-                        set: { draft.durationSeconds = $0 ? 0 : 30 }
-                    )
-                )
-                if !isMaxTarget(draft.durationSeconds) {
-                    DurationInputRow(title: "Durata", seconds: $draft.durationSeconds, minSeconds: 1)
-                }
-            }
+            targetFields(mode: currentMode, reps: $draft.reps, duration: $draft.durationSeconds)
 
             HStack {
                 Text("Carico (kg)")
@@ -191,19 +226,13 @@ struct ExerciseEditorSheet: View {
 
         if draft.type == .reps {
             Section("Conteggio Automatico") {
-                Picker(
-                    "Autocount",
-                    selection: Binding(
-                        get: { draft.autoCountType ?? "" },
-                        set: { draft.autoCountType = $0.isEmpty ? nil : $0 }
-                    )
-                ) {
-                    Text("Auto").tag("")
-                    Text("Push-Up").tag("pushups")
-                    Text("Pull-Up").tag("pullups")
-                    Text("Squat").tag("squats")
+                Picker("Profilo", selection: $draft.autoCountType) {
+                    Text("Disattivato").tag(nil as String?)
+                    Text("Push-up").tag(Optional("pushups"))
+                    Text("Trazioni").tag(Optional("pullups"))
+                    Text("Squat").tag(Optional("squats"))
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
             }
             .listRowBackground(AppTheme.card)
         }
@@ -215,14 +244,14 @@ struct ExerciseEditorSheet: View {
     private var emomSections: some View {
         Section {
             TextField("Nome blocco (opzionale)", text: $draft.name)
-            NumericInputRow(title: "Set", value: $draft.sets, range: 1...50)
+            NumericInputRow(title: "Set", value: $draft.sets, range: WorkoutLimits.liveRange(minimum: minimumSets, maximum: 50))
             NumericInputRow(
                 title: "Round per Set",
                 value: Binding(
                     get: { draft.effectiveEmomRounds },
                     set: { draft.emomRounds = max(1, $0) }
                 ),
-                range: 1...120
+                range: WorkoutLimits.liveRange(minimum: minimumRounds, maximum: 120)
             )
             DurationInputRow(
                 title: "Tempo Singolo Round",
@@ -258,7 +287,8 @@ struct ExerciseEditorSheet: View {
         let isCircuit = draft.type == .circuit
         Section(isCircuit ? "Circuito" : "Superset") {
             TextField("Nome blocco (opzionale)", text: $draft.name)
-            NumericInputRow(title: isCircuit ? "Giri" : "Round", value: $draft.sets, range: 1...50)
+            NumericInputRow(
+                title: isCircuit ? "Giri" : "Round", value: $draft.sets, range: WorkoutLimits.liveRange(minimum: minimumSets, maximum: 50))
             DurationInputRow(title: isCircuit ? "Rest fine giro" : "Recupero round", seconds: $draft.restSeconds, minSeconds: 0)
             TextField(
                 "Note blocco (opzionale)",
@@ -283,7 +313,7 @@ struct ExerciseEditorSheet: View {
                     HStack {
                         TextField("Nome esercizio \(idx + 1)", text: subNameBinding(idx))
                             .font(.subheadline.weight(.semibold))
-                        if subs.count > minCount {
+                        if liveTemplate == nil && subs.count > minCount {
                             Button(role: .destructive) {
                                 draft.subExercises?.remove(at: idx)
                             } label: {
@@ -294,37 +324,12 @@ struct ExerciseEditorSheet: View {
                         }
                     }
 
-                    Picker("Tipo", selection: subTypeBinding(idx)) {
-                        Text("REPS").tag(SubExerciseType.reps)
-                        Text("ISOMETRIA").tag(SubExerciseType.isometry)
-                        Text("CARDIO").tag(SubExerciseType.cardio)
-                    }
-                    .pickerStyle(.segmented)
+                    modePicker(selection: subTypeBinding(idx))
 
                     if let sub = draft.subExercises?[safeIndex: idx] {
-                        if sub.type.isDurationBased {
-                            Toggle(
-                                "A sfinimento (MAX)",
-                                isOn: Binding(
-                                    get: { isMaxTarget(sub.durationSeconds) },
-                                    set: { draft.subExercises?[idx].durationSeconds = $0 ? 0 : 30 }
-                                )
-                            )
-                            if !isMaxTarget(sub.durationSeconds) {
-                                DurationInputRow(title: "Durata", seconds: subDurationBinding(idx), minSeconds: 1)
-                            }
-                        } else {
-                            Toggle(
-                                "A sfinimento (MAX)",
-                                isOn: Binding(
-                                    get: { isMaxTarget(sub.reps) },
-                                    set: { draft.subExercises?[idx].reps = $0 ? 0 : 10 }
-                                )
-                            )
-                            if !isMaxTarget(sub.reps) {
-                                NumericInputRow(title: "Ripetizioni", value: subRepsBinding(idx), range: 1...300)
-                            }
-                        }
+                        targetFields(
+                            mode: sub.type, reps: subRepsBinding(idx), duration: subDurationBinding(idx)
+                        )
                     }
 
                     HStack {
@@ -382,7 +387,7 @@ struct ExerciseEditorSheet: View {
                             .font(.caption.weight(.black))
                             .foregroundStyle(AppTheme.accent)
                         Spacer()
-                        if steps.count > 1 {
+                        if liveTemplate == nil && steps.count > 1 {
                             Button(role: .destructive) {
                                 draft.pyramidSteps?.remove(at: idx)
                             } label: {
@@ -393,17 +398,14 @@ struct ExerciseEditorSheet: View {
                         }
                     }
 
+                    modePicker(selection: pyramidTypeBinding(idx))
+
                     if let step = draft.pyramidSteps?[safeIndex: idx] {
-                        Toggle(
-                            "A sfinimento (MAX)",
-                            isOn: Binding(
-                                get: { isMaxTarget(step.reps) },
-                                set: { draft.pyramidSteps?[idx].reps = $0 ? 0 : 10 }
-                            )
+                        targetFields(
+                            mode: step.type,
+                            reps: pyramidStepBinding(idx, \.reps, fallback: 10),
+                            duration: pyramidStepBinding(idx, \.durationSeconds, fallback: 30)
                         )
-                        if !isMaxTarget(step.reps) {
-                            NumericInputRow(title: "Ripetizioni", value: pyramidRepsBinding(idx), range: 1...300)
-                        }
                     }
 
                     HStack {
@@ -423,8 +425,15 @@ struct ExerciseEditorSheet: View {
             Button {
                 var list = draft.pyramidSteps ?? []
                 let last = list.last
-                let nextReps = last.map { $0.reps > 0 ? $0.reps + 5 : 10 } ?? 10
-                list.append(PyramidStep(reps: nextReps, restSeconds: last?.restSeconds ?? 60, weightKg: last?.weightKg))
+                let nextReps = last.map { $0.reps > 0 ? min($0.reps, 295) + 5 : 10 } ?? 10
+                list.append(
+                    PyramidStep(
+                        type: last?.type ?? .reps,
+                        reps: nextReps,
+                        durationSeconds: last?.durationSeconds ?? 30,
+                        restSeconds: last?.restSeconds ?? 60,
+                        weightKg: last?.weightKg
+                    ))
                 draft.pyramidSteps = list
                 Haptics.light()
             } label: {
@@ -433,6 +442,44 @@ struct ExerciseEditorSheet: View {
             }
         }
         .listRowBackground(AppTheme.card)
+    }
+
+    private var currentMode: SubExerciseType {
+        switch draft.type {
+        case .reps: return .reps
+        case .isometry: return .isometry
+        case .cardio: return .cardio
+        case .pyramid: return draft.pyramidSteps?.first?.type ?? .reps
+        case .superset, .circuit, .emom: return draft.subExercises?.first?.type ?? .reps
+        }
+    }
+
+    private func modePicker(selection: Binding<SubExerciseType>) -> some View {
+        Picker("Modalità", selection: selection) {
+            ForEach(SubExerciseType.allCases, id: \.self) { mode in
+                Text(mode.displayName).tag(mode)
+            }
+        }
+        .pickerStyle(.menu)
+        .disabled(liveTemplate != nil)
+    }
+
+    @ViewBuilder
+    private func targetFields(mode: SubExerciseType, reps: Binding<Int>, duration: Binding<Int>) -> some View {
+        let target = mode.isDurationBased ? duration : reps
+        Toggle(
+            "A sfinimento (MAX)",
+            isOn: Binding(
+                get: { isMaxTarget(target.wrappedValue) },
+                set: { target.wrappedValue = $0 ? 0 : (mode.isDurationBased ? 30 : 10) }
+            ))
+        if !isMaxTarget(target.wrappedValue) {
+            if mode.isDurationBased {
+                DurationInputRow(title: "Durata", seconds: duration, minSeconds: 1)
+            } else {
+                NumericInputRow(title: "Ripetizioni", value: reps, range: 1...300)
+            }
+        }
     }
 
     // MARK: - Helpers Conversione & Validazione
@@ -447,86 +494,75 @@ struct ExerciseEditorSheet: View {
         guard draft.type != newType else { return }
         Haptics.light()
         validationError = nil
+        suggestions = []
+
+        let sourceType = draft.type
+        let firstStep = draft.pyramidSteps?.first
+        let firstSub = draft.subExercises?.first
+        let target =
+            firstSub
+            ?? SubExercise(
+                name: draft.name,
+                type: currentMode,
+                reps: firstStep?.reps ?? draft.reps,
+                durationSeconds: firstStep?.durationSeconds ?? draft.durationSeconds,
+                weightKg: firstStep?.weightKg ?? Self.parseWeight(weightText),
+                instructionNote: firstStep?.instructionNote ?? draft.instructionNote
+            )
+
+        draft.type = newType
+        if newType != .reps { draft.autoCountType = nil }
+        if newType != .emom {
+            draft.emomRounds = nil
+            draft.emomRoundDuration = nil
+        }
+        if newType != .superset && newType != .circuit {
+            draft.groupCategory = nil
+            draft.trackingMode = nil
+        }
 
         switch newType {
-        case .emom:
-            let existingSubs =
-                draft.subExercises ?? [
-                    SubExercise(
-                        name: draft.name,
-                        type: draft.type == .cardio ? .cardio : (draft.type == .isometry ? .isometry : .reps),
-                        reps: draft.reps,
-                        durationSeconds: draft.durationSeconds,
-                        weightKg: Self.parseWeight(weightText),
-                        instructionNote: draft.instructionNote
-                    )
-                ]
-            draft.type = .emom
-            draft.sets = 1
-            draft.emomRounds = max(1, draft.emomRounds ?? 10)
-            draft.emomRoundDuration = max(1, draft.emomRoundDuration ?? 60)
-            draft.durationSeconds = draft.emomRoundDuration ?? 60
+        case .emom, .superset, .circuit:
+            var subs = draft.subExercises ?? [target]
+            let minCount = newType == .emom ? 1 : 2
+            while subs.count < minCount { subs.append(SubExercise(name: "")) }
+            draft.subExercises = subs
             draft.pyramidSteps = nil
-            draft.subExercises = existingSubs.isEmpty ? [SubExercise(name: "")] : existingSubs
-
-        case .superset, .circuit:
-            var existingSubs =
-                draft.subExercises ?? [
-                    SubExercise(
-                        name: draft.name,
-                        type: draft.type == .cardio ? .cardio : (draft.type == .isometry ? .isometry : .reps),
-                        reps: draft.reps,
-                        durationSeconds: draft.durationSeconds,
-                        weightKg: Self.parseWeight(weightText),
-                        instructionNote: draft.instructionNote
-                    )
-                ]
-            while existingSubs.count < 2 {
-                existingSubs.append(SubExercise(name: "", type: .reps, reps: 10, durationSeconds: 0))
+            if newType == .emom {
+                draft.sets = 1
+                draft.emomRounds = 10
+                draft.emomRoundDuration = 60
+                draft.durationSeconds = 60
+            } else {
+                draft.groupCategory = newType == .circuit ? .circuit : .superset
+                draft.trackingMode = newType == .circuit ? .stopwatch : .repsLoad
+                if newType == .circuit && draft.restSeconds == 0 { draft.restSeconds = 60 }
             }
-            draft.type = newType
-            draft.groupCategory = newType == .circuit ? .circuit : .superset
-            draft.trackingMode = newType == .circuit ? .stopwatch : .repsLoad
-            draft.sets = max(1, draft.sets)
-            if newType == .circuit && draft.restSeconds == 0 {
-                draft.restSeconds = 60
-            }
-            draft.pyramidSteps = nil
-            draft.emomRounds = nil
-            draft.emomRoundDuration = nil
-            draft.subExercises = existingSubs
-
         case .pyramid:
-            let baseReps = draft.reps > 0 ? draft.reps : 10
-            let baseRest = draft.restSeconds
-            let baseWeight = Self.parseWeight(weightText)
-            draft.type = .pyramid
             draft.sets = 1
+            draft.pyramidSteps = [
+                PyramidStep(
+                    type: target.type, reps: target.reps, durationSeconds: target.durationSeconds,
+                    restSeconds: draft.restSeconds, weightKg: target.weightKg),
+                PyramidStep(
+                    type: target.type, reps: min(target.reps, 295) + 5,
+                    durationSeconds: target.durationSeconds, restSeconds: draft.restSeconds, weightKg: target.weightKg),
+            ]
             draft.restSeconds = 0
             draft.subExercises = nil
-            draft.emomRounds = nil
-            draft.emomRoundDuration = nil
-            draft.pyramidSteps =
-                draft.pyramidSteps ?? [
-                    PyramidStep(reps: baseReps, restSeconds: baseRest, weightKg: baseWeight),
-                    PyramidStep(reps: baseReps + 5, restSeconds: baseRest, weightKg: baseWeight),
-                ]
-
         case .reps, .isometry, .cardio:
-            let firstSub = draft.subExercises?.first
-            draft.type = newType
-            if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let subName = firstSub?.name {
-                draft.name = subName
-            }
-            if newType == .reps {
-                draft.reps = max(0, firstSub?.reps ?? (draft.reps > 0 ? draft.reps : 10))
-            } else {
-                draft.durationSeconds = max(0, firstSub?.durationSeconds ?? (draft.durationSeconds > 0 ? draft.durationSeconds : 30))
+            if sourceType.isComplex {
+                if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.name = target.name }
+                draft.reps = target.reps
+                draft.durationSeconds = target.durationSeconds
+                weightText = Self.formatWeightInput(target.weightKg)
+            } else if sourceType == .reps && draft.durationSeconds == 0 {
+                draft.durationSeconds = 30
+            } else if newType == .reps && draft.reps == 0 {
+                draft.reps = 10
             }
             draft.subExercises = nil
             draft.pyramidSteps = nil
-            draft.emomRounds = nil
-            draft.emomRoundDuration = nil
         }
     }
 
@@ -591,9 +627,9 @@ struct ExerciseEditorSheet: View {
         Binding(
             get: { draft.subExercises?[safeIndex: idx]?.type ?? .reps },
             set: { newType in
-                guard draft.subExercises?.indices.contains(idx) == true else { return }
+                guard let previous = draft.subExercises?[safeIndex: idx]?.type, previous != newType else { return }
                 draft.subExercises?[idx].type = newType
-                if newType.isDurationBased && (draft.subExercises?[idx].durationSeconds ?? 0) == 0 {
+                if newType.isDurationBased, !previous.isDurationBased, draft.subExercises?[idx].durationSeconds == 0 {
                     draft.subExercises?[idx].durationSeconds = 30
                 }
             }
@@ -630,10 +666,29 @@ struct ExerciseEditorSheet: View {
         )
     }
 
-    private func pyramidRepsBinding(_ idx: Int) -> Binding<Int> {
+    private func pyramidTypeBinding(_ idx: Int) -> Binding<SubExerciseType> {
         Binding(
-            get: { draft.pyramidSteps?[safeIndex: idx]?.reps ?? 10 },
-            set: { if draft.pyramidSteps?.indices.contains(idx) == true { draft.pyramidSteps?[idx].reps = max(0, $0) } }
+            get: { draft.pyramidSteps?[safeIndex: idx]?.type ?? .reps },
+            set: { mode in
+                guard let previous = draft.pyramidSteps?[safeIndex: idx]?.type, previous != mode else { return }
+                draft.pyramidSteps?[idx].type = mode
+                if mode.isDurationBased, !previous.isDurationBased, draft.pyramidSteps?[idx].durationSeconds == 0 {
+                    draft.pyramidSteps?[idx].durationSeconds = 30
+                }
+            }
+        )
+    }
+
+    private func pyramidStepBinding<Value>(
+        _ idx: Int, _ keyPath: WritableKeyPath<PyramidStep, Value>, fallback: Value
+    ) -> Binding<Value> {
+        Binding(
+            get: { draft.pyramidSteps?[safeIndex: idx]?[keyPath: keyPath] ?? fallback },
+            set: { value in
+                if draft.pyramidSteps?.indices.contains(idx) == true {
+                    draft.pyramidSteps?[idx][keyPath: keyPath] = value
+                }
+            }
         )
     }
 

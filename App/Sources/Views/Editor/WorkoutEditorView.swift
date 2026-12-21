@@ -340,7 +340,7 @@ struct WorkoutEditorView: View {
                 }
             }
             .sheet(isPresented: $isSmartImportPresented) {
-                SmartImportSheet(hasExistingExercises: !exercises.isEmpty) { suggestedTitle, imported, replace in
+                SmartImportSheet(userId: userId, hasExistingExercises: !exercises.isEmpty) { suggestedTitle, imported, replace in
                     if workoutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                         let title = suggestedTitle, !title.isEmpty
                     {

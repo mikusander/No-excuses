@@ -47,6 +47,7 @@ struct HomeView: View {
                     .padding(.top, 6)
                     .padding(.bottom, 24)
                 }
+                .modifier(PhoneBarScroll())
                 .refreshable {
                     await syncManager.syncAll(
                         userId: userId,

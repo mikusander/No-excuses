@@ -3,6 +3,12 @@ import SwiftUI
 import UIKit
 
 struct SmartImportSheet: View {
+    let userId: String
+    @State private var dictation = WorkoutVoiceCommandManager()
+    @State private var editing: Exercise?
+    @State private var changedIDs: Set<String> = []
+    @State private var remember = false
+    @Environment(SchedeStore.self) private var schedeStore
     let hasExistingExercises: Bool
     let onImport: (_ suggestedTitle: String?, _ exercises: [Exercise], _ replaceExisting: Bool) -> Void
 
@@ -32,7 +38,10 @@ struct SmartImportSheet: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        sourceActionsBar.disabled(isProcessingOCR)
+                        sourceActionsBar.disabled(isProcessingOCR || dictation.isListening)
+                        if let error = dictation.errorMessage {
+                            Text(error).font(.footnote).foregroundStyle(.orange)
+                        }
 
                         if isProcessingOCR {
                             HStack(spacing: 12) {
@@ -83,6 +92,9 @@ struct SmartImportSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
+                    if !changedIDs.isEmpty {
+                        Toggle("Ricorda correzioni su questo dispositivo", isOn: $remember).font(.footnote)
+                    }
                     if hasExistingExercises && !selectedExercises.isEmpty {
                         Picker("Modalità", selection: $replaceExisting) {
                             Text("Aggiungi in coda").tag(false)
@@ -95,6 +107,13 @@ struct SmartImportSheet: View {
                         let toImport = selectedExercises
                         guard !toImport.isEmpty else { return }
                         Haptics.success()
+                        if remember && !changedIDs.isEmpty {
+                            var rules = ImportCorrections.load(userId)
+                            for exercise in toImport where changedIDs.contains(exercise.id) {
+                                if let key = parsedResult.sources[exercise.id] { rules[key] = exercise }
+                            }
+                            ImportCorrections.save(rules, userId)
+                        }
                         onImport(parsedResult.suggestedTitle, toImport, replaceExisting)
                         dismiss()
                     } label: {
@@ -109,19 +128,38 @@ struct SmartImportSheet: View {
                         .frame(height: 36)
                     }
                     .applePrimaryButtonStyle(tint: selectedExercises.isEmpty ? AppTheme.secondarySurface : AppTheme.accent)
-                    .disabled(selectedExercises.isEmpty || isProcessingOCR)
+                    .disabled(selectedExercises.isEmpty || isProcessingOCR || dictation.isListening)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
+            }
+            .onDisappear {
+                dictation.stopListening()
+                dictation.onDictation = nil
+                dictation.onNewSegment = nil
+            }
+            .sheet(item: $editing) { exercise in
+                ExerciseEditorSheet(
+                    exercise: exercise, isNew: false,
+                    suggestionsProvider: {
+                        schedeStore.exerciseHistorySuggestions(matching: $0)
+                    }
+                ) { updated in
+                    guard let i = parsedResult.exercises.firstIndex(where: { $0.id == exercise.id }) else { return }
+                    parsedResult.exercises[i] = updated
+                    changedIDs.insert(updated.id)
+                }
             }
             .task(id: inputText) {
                 let text = inputText
                 guard text != parsedText else { return }
                 do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                let account = userId
                 let result = await Task.detached(priority: .userInitiated) {
-                    SmartWorkoutParser.parse(text)
+                    SmartWorkoutParser.parse(text, corrections: ImportCorrections.load(account))
                 }.value
                 guard !Task.isCancelled, text == inputText else { return }
+                changedIDs.removeAll()
                 parsedResult = result
                 parsedText = text
                 excludedIds.removeAll()
@@ -199,7 +237,26 @@ struct SmartImportSheet: View {
                     .font(.headline)
                     .foregroundStyle(.white)
                 Spacer()
-                if !inputText.isEmpty {
+                Button {
+                    if dictation.isListening {
+                        dictation.stopListening()
+                    } else {
+                        var prefix = inputText
+                        dictation.onNewSegment = { prefix = inputText }
+                        dictation.onDictation = { transcript in
+                            inputText =
+                                prefix + (prefix.isEmpty ? "" : "\n")
+                                + transcript
+                                .replacingOccurrences(of: "a capo", with: "\n", options: .caseInsensitive)
+                                .replacingOccurrences(of: #"(?<=\d) per (?=\d)"#, with: "x", options: .regularExpression)
+                        }
+                        Task { await dictation.startListening() }
+                    }
+                } label: {
+                    Label(dictation.isListening ? "Ferma" : "Detta", systemImage: dictation.isListening ? "stop.fill" : "mic.fill")
+                        .font(.subheadline)
+                }.disabled(isProcessingOCR)
+                if !inputText.isEmpty && !dictation.isListening {
                     Button("Svuota") {
                         inputText = ""
                         excludedIds.removeAll()
@@ -210,7 +267,7 @@ struct SmartImportSheet: View {
                 }
             }
 
-            TextEditor(text: $inputText)
+            TextEditor(text: $inputText).disabled(dictation.isListening)
                 .scrollContentBackground(.hidden)
                 .foregroundStyle(.white)
                 .font(.subheadline)
@@ -289,6 +346,15 @@ struct SmartImportSheet: View {
                             }
                         }
                         Spacer()
+                        if !isExcluded {
+                            Button {
+                                editing = ex
+                            } label: {
+                                Image(systemName: "pencil").frame(width: 44, height: 44)
+                            }
+                            .disabled(dictation.isListening || parsedText != inputText)
+                            .accessibilityLabel("Correggi \(ex.name)")
+                        }
                         Button {
                             Haptics.light()
                             if isExcluded {
@@ -409,6 +475,55 @@ private struct CameraImagePicker: UIViewControllerRepresentable {
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
             parent.dismiss()
+        }
+    }
+}
+
+enum ImportCorrections {
+    static func load(_ userID: String) -> [String: Exercise] {
+        AppGroupStore.load([String: Exercise].self, fileName: "import-corrections-\(userID).json") ?? [:]
+    }
+
+    static func save(_ rules: [String: Exercise], _ userID: String) {
+        _ = AppGroupStore.save(rules, fileName: "import-corrections-\(userID).json")
+    }
+}
+
+struct ImportCorrectionList: View {
+    let userId: String
+    @State private var rules: [String: Exercise] = [:]
+    @State private var confirmClear = false
+
+    var body: some View {
+        List {
+            if rules.isEmpty {
+                ContentUnavailableView("Nessuna correzione", systemImage: "text.badge.checkmark")
+            } else {
+                ForEach(rules.keys.sorted(), id: \.self) { key in
+                    if let exercise = rules[key] {
+                        VStack(alignment: .leading) {
+                            Text(key).font(.caption).foregroundStyle(.secondary)
+                            Text(exercise.name)
+                            Text(exercise.summaryLine).font(.footnote)
+                        }
+                        .swipeActions {
+                            Button("Elimina", role: .destructive) {
+                                rules[key] = nil
+                                ImportCorrections.save(rules, userId)
+                            }
+                        }
+                    }
+                }
+                Button("Cancella tutte le correzioni", role: .destructive) { confirmClear = true }
+            }
+        }
+        .onAppear { rules = ImportCorrections.load(userId) }
+        .navigationTitle("Correzioni salvate")
+        .confirmationDialog("Cancellare tutte le correzioni?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Cancella tutte", role: .destructive) {
+                rules = [:]
+                ImportCorrections.save(rules, userId)
+            }
         }
     }
 }

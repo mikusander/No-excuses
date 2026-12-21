@@ -36,6 +36,8 @@ struct FreeModeView: View {
                 }
             }
             .navigationTitle("Modalità libera")
+            .onAppear { PhoneOrientationDelegate.allowLandscape(true) }
+            .onDisappear { PhoneOrientationDelegate.allowLandscape(false) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
