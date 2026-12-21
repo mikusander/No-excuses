@@ -24,6 +24,10 @@ struct NoExcusesApp: App {
             }
             .preferredColorScheme(.dark)
             .tint(AppTheme.accent)
+            .sheet(isPresented: $authStore.isPasswordRecoveryPresented) {
+                ResetPasswordSheet()
+                    .environment(authStore)
+            }
         }
     }
 }

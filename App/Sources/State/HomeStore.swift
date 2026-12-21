@@ -10,6 +10,10 @@ final class HomeStore {
     var recentRuns: [WorkoutRunSummary] = []
     var recommendedScheda: Scheda?
     var recommendedReason: String = "Pronto per iniziare"
+    var recommendedFolderName: String? = nil
+    var recommendedSequenceLabel: String? = nil
+    var recommendedIsNextInSequence: Bool = false
+    var recommendedLastDateLabel: String? = nil
     var activeCheckpoint: ActiveWorkoutCheckpointMeta?
     private static var currentAccount: String?
     private var owner: String?
@@ -100,6 +104,11 @@ final class HomeStore {
         schede: [Scheda],
         folderState: FolderLocalState
     ) {
+        recommendedFolderName = nil
+        recommendedSequenceLabel = nil
+        recommendedIsNextInSequence = false
+        recommendedLastDateLabel = nil
+
         guard !schede.isEmpty else {
             recommendedScheda = nil
             recommendedReason = "Crea la tua prima scheda"
@@ -109,6 +118,12 @@ final class HomeStore {
         if let lastRun = runs.first(where: { $0.idScheda != nil }),
             let lastSchedaId = lastRun.idScheda
         {
+            if let lastDate = lastRun.executionDate {
+                recommendedLastDateLabel = "Ultima: " + lastDate.formatted(
+                    .dateTime.day().month(.abbreviated).locale(Locale(identifier: "it_IT"))
+                )
+            }
+
             if let folderId = FolderRepository.folderForScheda(schedaId: lastSchedaId, state: folderState),
                 let nextScheda = FolderRepository.nextSchedaInFolder(
                     folderId: folderId,
@@ -118,11 +133,20 @@ final class HomeStore {
                 )
             {
                 let folderName = folderState.folders.first(where: { $0.id == folderId })?.name ?? "Cartella"
+                let ordered = FolderRepository.orderedSchede(folderId: folderId, schede: schede, state: folderState)
+                let nextPos = (ordered.firstIndex(where: { $0.idScheda == nextScheda.idScheda }) ?? 0) + 1
+                let isNext = nextScheda.idScheda != lastSchedaId
+
                 recommendedScheda = nextScheda
-                recommendedReason =
-                    nextScheda.idScheda == lastSchedaId
-                    ? "Ultima scheda eseguita"
-                    : "Prossima in \"\(folderName)\""
+                recommendedFolderName = folderName
+                recommendedIsNextInSequence = isNext
+                if isNext {
+                    recommendedSequenceLabel = "Scheda \(nextPos) di \(ordered.count) · Prossima nella cartella"
+                    recommendedReason = recommendedSequenceLabel ?? "Prossima nella cartella"
+                } else {
+                    recommendedSequenceLabel = "Scheda \(nextPos) di \(ordered.count) · Ultima eseguita"
+                    recommendedReason = "Ultima scheda eseguita"
+                }
                 return
             }
 

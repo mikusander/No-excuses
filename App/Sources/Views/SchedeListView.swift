@@ -16,11 +16,27 @@ struct SchedeListView: View {
     @State private var importedExercisesForEditor: [Exercise]?
     @State private var editingScheda: Scheda?
     @State private var isCreateFolderPresented = false
-    @State private var newFolderName = ""
+    @State private var isMoveSchedePresented = false
     @State private var renamingFolder: WorkoutFolder?
     @State private var renameFolderDraft = ""
     @State private var schedaToDelete: Scheda?
     @State private var folderToDelete: WorkoutFolder?
+
+    private var currentFolder: WorkoutFolder? {
+        guard let id = schedeStore.selectedFolderId else { return nil }
+        return schedeStore.folders.first(where: { $0.id == id })
+    }
+
+    private var candidateSchedeToMove: [Scheda] {
+        guard let currentFolder else { return [] }
+        return schedeStore.schede.filter {
+            FolderRepository.folderForScheda(schedaId: $0.idScheda, state: schedeStore.folderState) != currentFolder.id
+        }
+    }
+
+    private var isShowingFolderOrder: Bool {
+        currentFolder != nil && schedeStore.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         @Bindable var store = schedeStore
@@ -39,42 +55,65 @@ struct SchedeListView: View {
                     }
 
                     // Filtro Cartelle
-                    if !schedeStore.folders.isEmpty || schedeStore.selectedFolderId != nil {
+                    if !schedeStore.folders.isEmpty || schedeStore.folderFilter != .all {
                         Section("Cartelle") {
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 10) {
-                                    folderChip(
-                                        id: nil,
-                                        title: "Tutte",
-                                        count: schedeStore.schede.count,
-                                        color: AppTheme.accent
-                                    )
-                                    ForEach(schedeStore.folders) { folder in
+                                LiquidGlassContainer(spacing: 8) {
+                                    HStack(spacing: 8) {
                                         folderChip(
-                                            id: folder.id,
-                                            title: folder.name,
-                                            count: schedeStore.schedaCount(in: folder.id),
-                                            color: Color(hexString: folder.color)
+                                            filter: .all,
+                                            title: "Tutte",
+                                            count: schedeStore.schede.count,
+                                            color: AppTheme.accent,
+                                            showFolderIcon: false
                                         )
-                                        .contextMenu {
-                                            Button {
-                                                renameFolderDraft = folder.name
-                                                renamingFolder = folder
-                                            } label: {
-                                                Label("Rinomina cartella", systemImage: "pencil")
-                                            }
-                                            Button(role: .destructive) {
-                                                folderToDelete = folder
-                                            } label: {
-                                                Label("Elimina cartella", systemImage: "trash")
+                                        ForEach(schedeStore.folders) { folder in
+                                            folderChip(
+                                                filter: .folder(folder.id),
+                                                title: folder.name,
+                                                count: schedeStore.schedaCount(in: folder.id),
+                                                color: Color(hexString: folder.color),
+                                                showFolderIcon: true
+                                            )
+                                            .contextMenu {
+                                                Button {
+                                                    renameFolderDraft = folder.name
+                                                    renamingFolder = folder
+                                                } label: {
+                                                    Label("Rinomina cartella", systemImage: "pencil")
+                                                }
+                                                Button(role: .destructive) {
+                                                    folderToDelete = folder
+                                                } label: {
+                                                    Label("Elimina cartella", systemImage: "trash")
+                                                }
                                             }
                                         }
+                                        let uncategorizedCount = schedeStore.uncategorizedSchede.count
+                                        if uncategorizedCount > 0 || schedeStore.folderFilter == .uncategorized {
+                                            folderChip(
+                                                filter: .uncategorized,
+                                                title: "Senza cartella",
+                                                count: uncategorizedCount,
+                                                color: AppTheme.subtleText,
+                                                showFolderIcon: false
+                                            )
+                                        }
                                     }
+                                    .padding(.vertical, 4)
                                 }
-                                .padding(.vertical, 4)
                             }
                             .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                             .listRowBackground(Color.clear)
+                        }
+                    }
+
+                    // Header Cartella + Azioni Rapide (fedele a GymCardPage.tsx)
+                    if let currentFolder {
+                        Section {
+                            folderHeaderCard(currentFolder)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                                .listRowBackground(Color.clear)
                         }
                     }
 
@@ -87,111 +126,50 @@ struct SchedeListView: View {
                                 description: Text(
                                     schedeStore.isLoading
                                         ? "Sincronizzazione in corso..."
-                                        : "Non ci sono schede in questa vista."
+                                        : (currentFolder != nil
+                                            ? "Questa cartella è vuota. Crea una scheda qui o sposta schede esistenti."
+                                            : "Non ci sono schede in questa vista.")
                                 )
                             )
                             .listRowBackground(Color.clear)
                         } else {
-                            ForEach(schedeStore.filteredSchede) { scheda in
-                                Button {
-                                    Haptics.light()
-                                    previewScheda = scheda
-                                } label: {
-                                    schedaRow(scheda)
-                                }
-                                .buttonStyle(.plain)
-                                .listRowBackground(AppTheme.card)
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button(role: .destructive) {
-                                        schedaToDelete = scheda
-                                    } label: {
-                                        Label("Elimina", systemImage: "trash")
-                                    }
-                                    Button {
-                                        Task {
-                                            await schedeStore.duplicateScheda(scheda, userId: userId, syncManager: syncManager)
-                                            homeStore.updateRecommendations(
-                                                schede: schedeStore.schede,
-                                                folderState: schedeStore.folderState
-                                            )
+                            ForEach(Array(schedeStore.filteredSchede.enumerated()), id: \.element.id) { index, scheda in
+                                schedaRow(index: index, scheda: scheda)
+                                    .listRowBackground(AppTheme.card)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button(role: .destructive) {
+                                            schedaToDelete = scheda
+                                        } label: {
+                                            Label("Elimina", systemImage: "trash")
                                         }
-                                    } label: {
-                                        Label("Duplica", systemImage: "plus.square.on.square")
-                                    }
-                                    .tint(.blue)
-                                }
-                                .contextMenu {
-                                    Button {
-                                        previewScheda = scheda
-                                    } label: {
-                                        Label("Apri anteprima", systemImage: "eye")
-                                    }
-
-                                    Button {
-                                        editingScheda = scheda
-                                    } label: {
-                                        Label("Modifica scheda", systemImage: "pencil")
-                                    }
-
-                                    Menu {
                                         Button {
                                             Task {
-                                                await schedeStore.moveScheda(schedaId: scheda.idScheda, to: nil, userId: userId)
+                                                await schedeStore.duplicateScheda(scheda, userId: userId, syncManager: syncManager)
                                                 homeStore.updateRecommendations(
                                                     schede: schedeStore.schede,
                                                     folderState: schedeStore.folderState
                                                 )
                                             }
                                         } label: {
-                                            Label("Nessuna cartella", systemImage: "tray")
+                                            Label("Duplica", systemImage: "plus.square.on.square")
                                         }
-
-                                        ForEach(schedeStore.folders) { folder in
-                                            Button {
-                                                Task {
-                                                    await schedeStore.moveScheda(schedaId: scheda.idScheda, to: folder.id, userId: userId)
-                                                    homeStore.updateRecommendations(
-                                                        schede: schedeStore.schede,
-                                                        folderState: schedeStore.folderState
-                                                    )
-                                                }
-                                            } label: {
-                                                Label(folder.name, systemImage: "folder")
-                                            }
-                                        }
-                                    } label: {
-                                        Label("Sposta in cartella", systemImage: "folder")
+                                        .tint(.blue)
                                     }
-
-                                    Button {
-                                        Task {
-                                            await schedeStore.duplicateScheda(scheda, userId: userId, syncManager: syncManager)
-                                        }
-                                    } label: {
-                                        Label("Duplica scheda", systemImage: "plus.square.on.square")
+                                    .contextMenu {
+                                        schedaMenuItems(scheda)
                                     }
-
-                                    Divider()
-
-                                    Button(role: .destructive) {
-                                        schedaToDelete = scheda
-                                    } label: {
-                                        Label("Elimina scheda", systemImage: "trash")
-                                    }
-                                }
                             }
                             .onMove { offsets, destination in
                                 schedeStore.reorderFolder(from: offsets, to: destination, userId: userId)
                                 homeStore.updateRecommendations(schede: schedeStore.schede, folderState: schedeStore.folderState)
                             }
-                            .moveDisabled(schedeStore.selectedFolderId == nil || !schedeStore.searchText.isEmpty)
+                            .moveDisabled(!isShowingFolderOrder)
                         }
                     } header: {
                         HStack {
                             Text(selectedSectionTitle)
                             Spacer()
-                            if schedeStore.selectedFolderId != nil && schedeStore.searchText.isEmpty && schedeStore.filteredSchede.count > 1
-                            {
+                            if isShowingFolderOrder && schedeStore.filteredSchede.count > 1 {
                                 EditButton()
                             }
                             if schedeStore.isSyncing {
@@ -225,7 +203,6 @@ struct SchedeListView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
-                        newFolderName = ""
                         isCreateFolderPresented = true
                     } label: {
                         Label("Nuova cartella", systemImage: "folder.badge.plus")
@@ -282,20 +259,25 @@ struct SchedeListView: View {
                     )
                 )
             }
-            .alert("Nuova Cartella", isPresented: $isCreateFolderPresented) {
-                TextField("Nome cartella", text: $newFolderName)
-                Button("Annulla", role: .cancel) {}
-                Button("Crea") {
+            .sheet(isPresented: $isCreateFolderPresented) {
+                CreateFolderSheet { name, colorHex in
                     Task {
-                        await schedeStore.createFolder(name: newFolderName, userId: userId)
+                        await schedeStore.createFolder(name: name, color: colorHex, userId: userId)
                         homeStore.updateRecommendations(
                             schede: schedeStore.schede,
                             folderState: schedeStore.folderState
                         )
                     }
                 }
-            } message: {
-                Text("Organizza le tue schede in cartelle sincronizzate su tutti i dispositivi.")
+            }
+            .sheet(isPresented: $isMoveSchedePresented) {
+                if let currentFolder {
+                    MoveSchedeToFolderSheet(
+                        userId: userId,
+                        targetFolder: currentFolder,
+                        candidateSchede: candidateSchedeToMove
+                    ) {}
+                }
             }
             .alert(
                 "Rinomina Cartella",
@@ -367,25 +349,114 @@ struct SchedeListView: View {
         }
     }
 
-    private var selectedSectionTitle: String {
-        if let id = schedeStore.selectedFolderId,
-            let folder = schedeStore.folders.first(where: { $0.id == id })
-        {
-            return folder.name
+    // MARK: - Componenti Cartella
+
+    private func folderHeaderCard(_ folder: WorkoutFolder) -> some View {
+        let count = schedeStore.schedaCount(in: folder.id)
+        let folderColor = Color(hexString: folder.color)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(folderColor)
+                    .frame(width: 12, height: 12)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(folder.name)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text("\(count) \(count == 1 ? "scheda" : "schede")")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.subtleText)
+                }
+
+                Spacer()
+
+                Button {
+                    renameFolderDraft = folder.name
+                    renamingFolder = folder
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .liquidGlassCircle()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Rinomina cartella")
+
+                Button {
+                    folderToDelete = folder
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.red)
+                        .frame(width: 34, height: 34)
+                        .liquidGlassCircle(tint: .red)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Elimina cartella")
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    Haptics.light()
+                    importedNameForEditor = nil
+                    importedExercisesForEditor = nil
+                    isCreateSchedaPresented = true
+                } label: {
+                    Label("Crea Scheda Qui", systemImage: "plus")
+                        .font(.caption.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                }
+                .applePrimaryButtonStyle()
+
+                Button {
+                    Haptics.light()
+                    isMoveSchedePresented = true
+                } label: {
+                    Label("Sposta (\(candidateSchedeToMove.count))", systemImage: "folder.badge.plus")
+                        .font(.caption.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                }
+                .appleSecondaryButtonStyle()
+                .disabled(candidateSchedeToMove.isEmpty)
+            }
         }
-        return "Tutte le schede (\(schedeStore.filteredSchede.count))"
+        .padding(14)
+        .fitnessCard(cornerRadius: 20, borderColor: folderColor.opacity(0.32))
     }
 
-    private func folderChip(id: String?, title: String, count: Int, color: Color) -> some View {
-        let isSelected = schedeStore.selectedFolderId == id
+    private var selectedSectionTitle: String {
+        switch schedeStore.folderFilter {
+        case .all:
+            return "Tutte le schede (\(schedeStore.filteredSchede.count))"
+        case .folder(let id):
+            let name = schedeStore.folders.first(where: { $0.id == id })?.name ?? "Cartella"
+            return name
+        case .uncategorized:
+            return "Senza cartella (\(schedeStore.filteredSchede.count))"
+        }
+    }
+
+    private func folderChip(
+        filter: SchedeStore.FolderFilter,
+        title: String,
+        count: Int,
+        color: Color,
+        showFolderIcon: Bool
+    ) -> some View {
+        let isSelected = schedeStore.folderFilter == filter
         return Button {
             Haptics.light()
-            schedeStore.selectedFolderId = id
+            schedeStore.folderFilter = filter
         } label: {
             HStack(spacing: 6) {
-                if id != nil {
+                if showFolderIcon {
                     Image(systemName: "folder.fill")
-                        .font(.caption)
+                        .font(.caption2)
                         .foregroundStyle(isSelected ? .black : color)
                 }
                 Text(title)
@@ -394,57 +465,179 @@ struct SchedeListView: View {
                     .font(.caption2.monospacedDigit().weight(.bold))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(isSelected ? Color.black.opacity(0.2) : Color.white.opacity(0.1), in: Capsule())
+                    .background(isSelected ? Color.black.opacity(0.18) : Color.white.opacity(0.1), in: Capsule())
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(
-                Capsule()
-                    .fill(isSelected ? AppTheme.accent : AppTheme.card)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(isSelected ? Color.clear : AppTheme.cardBorder, lineWidth: 1)
-            )
             .foregroundStyle(isSelected ? .black : .white)
+            .background {
+                if isSelected {
+                    Capsule().fill(AppTheme.accent)
+                }
+            }
+            .modifier(SchedeChipGlassModifier(isSelected: isSelected))
         }
         .buttonStyle(.plain)
     }
 
-    private func schedaRow(_ scheda: Scheda) -> some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(AppTheme.accent.opacity(0.15))
-                    .frame(width: 44, height: 44)
-                Image(systemName: "dumbbell.fill")
-                    .foregroundStyle(AppTheme.accent)
-            }
+    private func schedaRow(index: Int, scheda: Scheda) -> some View {
+        let isActive = homeStore.activeCheckpoint?.schedaId == scheda.idScheda
+        let showFolderTag = schedeStore.folderFilter == .all
+        let folderName = showFolderTag ? schedeStore.folderName(for: scheda.idScheda) : nil
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(scheda.nome)
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                HStack(spacing: 6) {
-                    Text("\(scheda.exercises.count) esercizi")
-                    if let folderName = schedeStore.folderName(for: scheda.idScheda) {
-                        Text("·")
-                        Label(folderName, systemImage: "folder.fill")
-                            .labelStyle(.titleAndIcon)
-                            .foregroundStyle(AppTheme.accentLight)
+        return HStack(spacing: 12) {
+            Button {
+                Haptics.light()
+                previewScheda = scheda
+            } label: {
+                HStack(spacing: 12) {
+                    if isShowingFolderOrder {
+                        Text("#\(index + 1)")
+                            .font(.caption.monospacedDigit().weight(.black))
+                            .foregroundStyle(AppTheme.accent)
+                            .frame(width: 36, height: 36)
+                            .background(AppTheme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(AppTheme.accent.opacity(0.15))
+                                .frame(width: 44, height: 44)
+                            Image(systemName: "dumbbell.fill")
+                                .foregroundStyle(AppTheme.accent)
+                        }
                     }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(scheda.nome)
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+
+                            if isActive {
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(AppTheme.accent)
+                                        .frame(width: 6, height: 6)
+                                    Text("In corso")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(AppTheme.accent)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(AppTheme.accent.opacity(0.15), in: Capsule())
+                            }
+                        }
+
+                        HStack(spacing: 6) {
+                            Text("\(scheda.exercises.count) esercizi")
+                            if let folderName {
+                                Text("·")
+                                Label(folderName, systemImage: "folder.fill")
+                                    .labelStyle(.titleAndIcon)
+                                    .foregroundStyle(AppTheme.accentLight)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.subtleText)
+                        .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
                 }
-                .font(.caption)
-                .foregroundStyle(AppTheme.subtleText)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
-            Spacer()
-
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(AppTheme.subtleText)
+            Menu {
+                schedaMenuItems(scheda)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.subtleText)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.06), in: Circle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Azioni per \(scheda.nome)")
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func schedaMenuItems(_ scheda: Scheda) -> some View {
+        Button {
+            previewScheda = scheda
+        } label: {
+            Label("Apri anteprima", systemImage: "eye")
+        }
+
+        Button {
+            editingScheda = scheda
+        } label: {
+            Label("Modifica scheda", systemImage: "pencil")
+        }
+
+        Menu {
+            Button {
+                Task {
+                    await schedeStore.moveScheda(schedaId: scheda.idScheda, to: nil, userId: userId)
+                    homeStore.updateRecommendations(
+                        schede: schedeStore.schede,
+                        folderState: schedeStore.folderState
+                    )
+                }
+            } label: {
+                Label("Nessuna cartella", systemImage: "tray")
+            }
+
+            ForEach(schedeStore.folders) { folder in
+                Button {
+                    Task {
+                        await schedeStore.moveScheda(schedaId: scheda.idScheda, to: folder.id, userId: userId)
+                        homeStore.updateRecommendations(
+                            schede: schedeStore.schede,
+                            folderState: schedeStore.folderState
+                        )
+                    }
+                } label: {
+                    Label(folder.name, systemImage: "folder")
+                }
+            }
+        } label: {
+            Label("Sposta in cartella", systemImage: "folder")
+        }
+
+        Button {
+            Task {
+                await schedeStore.duplicateScheda(scheda, userId: userId, syncManager: syncManager)
+                homeStore.updateRecommendations(
+                    schede: schedeStore.schede,
+                    folderState: schedeStore.folderState
+                )
+            }
+        } label: {
+            Label("Duplica scheda", systemImage: "plus.square.on.square")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            schedaToDelete = scheda
+        } label: {
+            Label("Elimina scheda", systemImage: "trash")
+        }
+    }
+}
+
+private struct SchedeChipGlassModifier: ViewModifier {
+    let isSelected: Bool
+
+    func body(content: Content) -> some View {
+        if isSelected {
+            content
+        } else {
+            content.liquidGlassPill(interactive: false)
+        }
     }
 }

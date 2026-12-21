@@ -11,6 +11,7 @@ struct WorkoutOverviewSheet: View {
     @State private var generalNoteDraft = ""
     @State private var editingExerciseIndex: Int?
     @State private var editingNoteIndex: Int?
+    @State private var transitionRestEditingIndex: Int?
 
     var body: some View {
         NavigationStack {
@@ -23,8 +24,37 @@ struct WorkoutOverviewSheet: View {
                             generalNoteCard
 
                             ForEach(Array(store.scheda.exercises.enumerated()), id: \.element.id) { index, exercise in
-                                exerciseOverviewCard(index: index, exercise: exercise)
-                                    .id(index)
+                                VStack(spacing: 10) {
+                                    exerciseOverviewCard(index: index, exercise: exercise)
+                                        .id(index)
+
+                                    if index < store.scheda.exercises.count - 1 {
+                                        Button {
+                                            Haptics.light()
+                                            transitionRestEditingIndex = index
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                Image(systemName: exercise.transitionRestSeconds > 0 ? "clock.fill" : "clock")
+                                                    .foregroundStyle(
+                                                        exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText
+                                                    )
+                                                Text(
+                                                    exercise.transitionRestSeconds > 0
+                                                        ? "Pausa tra esercizi: \(formatDuration(exercise.transitionRestSeconds))"
+                                                        : "Aggiungi pausa tra esercizi"
+                                                )
+                                                .font(.caption.monospacedDigit().weight(.semibold))
+                                                .foregroundStyle(
+                                                    exercise.transitionRestSeconds > 0 ? .white : AppTheme.subtleText
+                                                )
+                                            }
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .liquidGlassPill(tint: exercise.transitionRestSeconds > 0 ? AppTheme.accent : nil)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
                             }
                         }
                         .padding(16)
@@ -83,6 +113,25 @@ struct WorkoutOverviewSheet: View {
                         initialNote: store.exerciseNote(at: idx)
                     ) { note in
                         store.saveExerciseNote(at: idx, text: note)
+                    }
+                }
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { transitionRestEditingIndex != nil },
+                    set: { if !$0 { transitionRestEditingIndex = nil } }
+                )
+            ) {
+                if let idx = transitionRestEditingIndex,
+                    store.scheda.exercises.indices.contains(idx),
+                    store.scheda.exercises.indices.contains(idx + 1)
+                {
+                    TransitionRestSheet(
+                        fromExerciseName: store.scheda.exercises[idx].name,
+                        toExerciseName: store.scheda.exercises[idx + 1].name,
+                        initialSeconds: store.scheda.exercises[idx].transitionRestSeconds
+                    ) { seconds in
+                        store.updateTransitionRest(at: idx, seconds: seconds)
                     }
                 }
             }

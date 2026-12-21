@@ -5,13 +5,32 @@ import SwiftUI
 @MainActor
 @Observable
 final class SchedeStore {
+    enum FolderFilter: Equatable {
+        case all
+        case folder(String)
+        case uncategorized
+    }
+
     @ObservationIgnored private var revision: UInt = 0
     var schede: [Scheda] = [] {
         didSet { revision &+= 1 }
     }
     var folderState: FolderLocalState = .empty
     var searchText: String = ""
-    var selectedFolderId: String?
+    var folderFilter: FolderFilter = .all
+    var selectedFolderId: String? {
+        get {
+            if case .folder(let id) = folderFilter { return id }
+            return nil
+        }
+        set {
+            if let newValue {
+                folderFilter = .folder(newValue)
+            } else {
+                folderFilter = .all
+            }
+        }
+    }
     var isLoading: Bool = false
     var isSyncing: Bool = false
     var errorMessage: String?
@@ -24,10 +43,13 @@ final class SchedeStore {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         let baseList: [Scheda]
-        if let selectedFolderId {
-            baseList = FolderRepository.orderedSchede(folderId: selectedFolderId, schede: schede, state: folderState)
-        } else {
+        switch folderFilter {
+        case .all:
             baseList = schede
+        case .folder(let id):
+            baseList = FolderRepository.orderedSchede(folderId: id, schede: schede, state: folderState)
+        case .uncategorized:
+            baseList = uncategorizedSchede
         }
 
         guard !query.isEmpty else { return baseList }
@@ -141,6 +163,13 @@ final class SchedeStore {
     func moveScheda(schedaId: Int, to folderId: String?, userId: String) async {
         folderState = FolderRepository.assignScheda(schedaId: schedaId, to: folderId, userId: userId)
         Haptics.light()
+        await FolderRepository.pushToCloud(userId: userId)
+    }
+
+    func moveSchede(schedaIds: [Int], to folderId: String?, userId: String) async {
+        guard !schedaIds.isEmpty else { return }
+        folderState = FolderRepository.assignSchede(schedaIds: schedaIds, to: folderId, userId: userId)
+        Haptics.success()
         await FolderRepository.pushToCloud(userId: userId)
     }
 

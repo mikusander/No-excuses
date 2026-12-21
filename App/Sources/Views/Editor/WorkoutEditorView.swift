@@ -15,11 +15,11 @@ struct WorkoutEditorView: View {
     @State private var exercises: [Exercise]
     @State private var editMode: EditMode = .inactive
     @State private var editingExerciseIndex: Int?
+    @State private var insertExerciseAtIndex: Int?
     @State private var transitionRestEditingIndex: Int?
     @State private var isAddingNewExercise = false
     @State private var isSmartImportPresented = false
-    @State private var isCreateFolderAlertPresented = false
-    @State private var newFolderName = ""
+    @State private var isCreateFolderSheetPresented = false
     @State private var isExitAlertPresented = false
     @State private var validationError: String?
     @State private var isSaving = false
@@ -106,8 +106,7 @@ struct WorkoutEditorView: View {
                             }
 
                             Button {
-                                newFolderName = ""
-                                isCreateFolderAlertPresented = true
+                                isCreateFolderSheetPresented = true
                             } label: {
                                 Image(systemName: "folder.badge.plus")
                                     .foregroundStyle(AppTheme.accent)
@@ -118,6 +117,22 @@ struct WorkoutEditorView: View {
                         }
                     }
                     .listRowBackground(AppTheme.card)
+
+                    // Toolbar Azioni Rapide su tutta la scheda
+                    if exercises.count >= 2 && editMode == .inactive {
+                        Section {
+                            WorkoutBulkToolbarView(
+                                exercises: exercises,
+                                onApplyGlobalRest: { seconds in
+                                    applyGlobalRest(seconds)
+                                },
+                                onApplyGlobalSets: { sets in
+                                    applyGlobalSets(sets)
+                                }
+                            )
+                        }
+                        .listRowBackground(AppTheme.card)
+                    }
 
                     // Esercizi (riordinabili via Drag & Drop)
                     Section {
@@ -149,38 +164,55 @@ struct WorkoutEditorView: View {
                                     .buttonStyle(.plain)
 
                                     if index < exercises.count - 1 && editMode == .inactive {
-                                        Button {
-                                            Haptics.light()
-                                            transitionRestEditingIndex = index
-                                        } label: {
-                                            HStack(spacing: 6) {
-                                                Image(systemName: exercise.transitionRestSeconds > 0 ? "clock.fill" : "plus.circle")
+                                        HStack(spacing: 8) {
+                                            Button {
+                                                Haptics.light()
+                                                transitionRestEditingIndex = index
+                                            } label: {
+                                                HStack(spacing: 6) {
+                                                    Image(systemName: exercise.transitionRestSeconds > 0 ? "clock.fill" : "clock")
+                                                        .foregroundStyle(
+                                                            exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText)
+                                                    Text(
+                                                        exercise.transitionRestSeconds > 0
+                                                            ? "Pausa: \(formatDuration(exercise.transitionRestSeconds))"
+                                                            : "Pausa tra es."
+                                                    )
+                                                    .font(.caption.monospacedDigit().weight(.semibold))
                                                     .foregroundStyle(
-                                                        exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText)
-                                                Text(
+                                                        exercise.transitionRestSeconds > 0 ? AppTheme.accentLight : AppTheme.subtleText)
+                                                }
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 7)
+                                                .background(
                                                     exercise.transitionRestSeconds > 0
-                                                        ? "Pausa dopo: \(formatDuration(exercise.transitionRestSeconds))"
-                                                        : "Aggiungi pausa tra esercizi"
+                                                        ? AppTheme.accent.opacity(0.12)
+                                                        : AppTheme.secondarySurface.opacity(0.6),
+                                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                                                 )
-                                                .font(.caption.monospacedDigit().weight(.semibold))
-                                                .foregroundStyle(
-                                                    exercise.transitionRestSeconds > 0 ? AppTheme.accentLight : AppTheme.subtleText)
-                                                Spacer()
-                                                Image(systemName: "chevron.right")
-                                                    .font(.caption2.weight(.bold))
-                                                    .foregroundStyle(AppTheme.subtleText.opacity(0.6))
+                                                .contentShape(Rectangle())
                                             }
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 7)
-                                            .background(
-                                                exercise.transitionRestSeconds > 0
-                                                    ? AppTheme.accent.opacity(0.12)
-                                                    : AppTheme.secondarySurface.opacity(0.6),
-                                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            )
-                                            .contentShape(Rectangle())
+                                            .buttonStyle(.plain)
+
+                                            Button {
+                                                Haptics.light()
+                                                insertExerciseAtIndex = index + 1
+                                            } label: {
+                                                Label("Aggiungi qui", systemImage: "plus")
+                                                    .font(.caption.weight(.bold))
+                                                    .foregroundStyle(AppTheme.accentLight)
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 7)
+                                                    .background(
+                                                        AppTheme.accent.opacity(0.12),
+                                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                    )
+                                                    .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+
+                                            Spacer(minLength: 0)
                                         }
-                                        .buttonStyle(.plain)
                                         .padding(.leading, 34)
                                     }
                                 }
@@ -398,15 +430,32 @@ struct WorkoutEditorView: View {
                     }
                 }
             }
-            .alert("Nuova Cartella", isPresented: $isCreateFolderAlertPresented) {
-                TextField("Nome cartella", text: $newFolderName)
-                Button("Annulla", role: .cancel) {}
-                Button("Crea") {
-                    let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !name.isEmpty else { return }
+            .sheet(
+                isPresented: Binding(
+                    get: { insertExerciseAtIndex != nil },
+                    set: { if !$0 { insertExerciseAtIndex = nil } }
+                )
+            ) {
+                let targetIdx = insertExerciseAtIndex ?? exercises.count
+                ExerciseEditorSheet(
+                    exercise: makeInheritedDefaultExercise(),
+                    isNew: true,
+                    suggestionsProvider: { query in
+                        schedeStore.exerciseHistorySuggestions(matching: query)
+                    }
+                ) { newExercise in
+                    let clamped = min(max(0, targetIdx), exercises.count)
+                    exercises.insert(newExercise, at: clamped)
+                    for idx in exercises.indices { exercises[idx].orderIndex = idx }
+                    validationError = nil
+                    persistDraftIfNeeded()
+                }
+            }
+            .sheet(isPresented: $isCreateFolderSheetPresented) {
+                CreateFolderSheet { name, colorHex in
                     Task {
                         let prevIds = Set(schedeStore.folders.map(\.id))
-                        await schedeStore.createFolder(name: name, userId: userId)
+                        await schedeStore.createFolder(name: name, color: colorHex, userId: userId)
                         if let created = schedeStore.folders.first(where: { !prevIds.contains($0.id) }) {
                             selectedFolderId = created.id
                         }
@@ -469,6 +518,49 @@ struct WorkoutEditorView: View {
                         .background(AppTheme.secondarySurface, in: Capsule())
                         .foregroundStyle(.white.opacity(0.85))
                 }
+
+                if editMode == .inactive {
+                    Menu {
+                        Button {
+                            editingExerciseIndex = index
+                        } label: {
+                            Label("Modifica", systemImage: "pencil")
+                        }
+                        Button {
+                            moveExercise(at: index, offset: -1)
+                        } label: {
+                            Label("Sposta su", systemImage: "arrow.up")
+                        }
+                        .disabled(index == 0)
+                        Button {
+                            moveExercise(at: index, offset: 1)
+                        } label: {
+                            Label("Sposta giù", systemImage: "arrow.down")
+                        }
+                        .disabled(index >= exercises.count - 1)
+                        Button {
+                            duplicateExercise(at: index)
+                        } label: {
+                            Label("Duplica", systemImage: "plus.square.on.square")
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            exercises.remove(at: index)
+                            validationError = nil
+                            persistDraftIfNeeded()
+                        } label: {
+                            Label("Elimina", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(AppTheme.subtleText)
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.06), in: Circle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Azioni per \(exercise.name)")
+                }
             }
         }
         .padding(.vertical, 4)
@@ -523,9 +615,47 @@ struct WorkoutEditorView: View {
         persistDraftIfNeeded()
     }
 
+    private func moveExercise(at index: Int, offset: Int) {
+        let target = index + offset
+        guard exercises.indices.contains(index), exercises.indices.contains(target) else { return }
+        withAnimation(.snappy(duration: 0.25)) {
+            exercises.swapAt(index, target)
+            for i in exercises.indices { exercises[i].orderIndex = i }
+        }
+        Haptics.light()
+        persistDraftIfNeeded()
+    }
+
+    private func applyGlobalRest(_ seconds: Int) {
+        let safe = max(0, seconds)
+        for i in exercises.indices {
+            exercises[i].restSeconds = safe
+            if var steps = exercises[i].pyramidSteps {
+                for j in steps.indices {
+                    steps[j].restSeconds = safe
+                }
+                exercises[i].pyramidSteps = steps
+            }
+        }
+        persistDraftIfNeeded()
+    }
+
+    private func applyGlobalSets(_ sets: Int) {
+        let safe = max(1, sets)
+        for i in exercises.indices where exercises[i].type != .pyramid {
+            exercises[i].sets = safe
+        }
+        persistDraftIfNeeded()
+    }
+
     @discardableResult
     private func persistDraftIfNeeded() -> Bool {
         guard isCreateMode else { return true }
+        let trimmedName = workoutName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.isEmpty && exercises.isEmpty {
+            WorkoutDraftStore.clear(userId: userId)
+            return true
+        }
         let draft = WorkoutDraft(
             workoutName: workoutName,
             selectedFolderId: selectedFolderId,
@@ -590,6 +720,10 @@ struct WorkoutEditorView: View {
         validationError = nil
         isSaving = true
         defer { isSaving = false }
+
+        if !exercises.isEmpty {
+            exercises[exercises.count - 1].transitionRestSeconds = 0
+        }
 
         do {
             if var existing = existingScheda {

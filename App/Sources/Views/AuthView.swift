@@ -12,6 +12,7 @@ struct AuthView: View {
     @State private var mode: AuthMode = .login
     @State private var email: String = ""
     @State private var password: String = ""
+    @State private var confirmPassword: String = ""
 
     var body: some View {
         NavigationStack {
@@ -47,9 +48,12 @@ struct AuthView: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .onChange(of: mode) { _, _ in
+                        .onChange(of: mode) { _, newMode in
                             authStore.errorMessage = nil
                             authStore.infoMessage = nil
+                            if newMode != .register {
+                                confirmPassword = ""
+                            }
                         }
 
                         // Form
@@ -78,6 +82,31 @@ struct AuthView: View {
                                         .padding(14)
                                         .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                         .foregroundStyle(.white)
+                                }
+                            }
+
+                            if mode == .register {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Conferma Password")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.subtleText)
+                                    SecureField("Ripeti la password", text: $confirmPassword)
+                                        .textContentType(.newPassword)
+                                        .padding(14)
+                                        .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+
+                            if mode == .login {
+                                HStack {
+                                    Spacer()
+                                    Button("Password dimenticata?") {
+                                        Haptics.light()
+                                        mode = .reset
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.accentLight)
                                 }
                             }
 
@@ -111,10 +140,9 @@ struct AuthView: View {
                                         .font(.headline.weight(.bold))
                                 }
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 16)
-                                .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .foregroundStyle(.black)
+                                .frame(height: 36)
                             }
+                            .applePrimaryButtonStyle()
                             .disabled(authStore.isSubmitting)
                             .padding(.top, 4)
                         }
@@ -123,6 +151,16 @@ struct AuthView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 32)
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fine") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                    .fontWeight(.semibold)
                 }
             }
         }
@@ -141,9 +179,129 @@ struct AuthView: View {
         case .login:
             await authStore.signIn(email: email, password: password)
         case .register:
+            guard password == confirmPassword else {
+                authStore.errorMessage = "I campi Password e Conferma Password devono combaciare."
+                Haptics.error()
+                return
+            }
             await authStore.signUp(email: email, password: password)
         case .reset:
             await authStore.sendPasswordReset(email: email)
+        }
+    }
+}
+
+/// Sheet presentato automaticamente quando l'utente apre un link email di recupero password (`PASSWORD_RECOVERY`).
+struct ResetPasswordSheet: View {
+    @Environment(AuthStore.self) private var authStore
+    @State private var newPassword = ""
+    @State private var confirmPassword = ""
+    @State private var isSubmitting = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppTheme.background.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(spacing: 18) {
+                        Image(systemName: "lock.rotation")
+                            .font(.system(size: 44, weight: .bold))
+                            .foregroundStyle(AppTheme.accent)
+                            .padding(.top, 12)
+
+                        Text("Inserisci la nuova password per tornare ad accedere al tuo account.")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.subtleText)
+                            .multilineTextAlignment(.center)
+
+                        if let errorMessage {
+                            Label(errorMessage, systemImage: "exclamationmark.circle.fill")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.red)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Nuova Password")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.subtleText)
+                            SecureField("Almeno 6 caratteri", text: $newPassword)
+                                .textContentType(.newPassword)
+                                .padding(14)
+                                .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .foregroundStyle(.white)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Conferma Password")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.subtleText)
+                            SecureField("Ripeti la nuova password", text: $confirmPassword)
+                                .textContentType(.newPassword)
+                                .padding(14)
+                                .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .foregroundStyle(.white)
+                        }
+
+                        Button {
+                            Task { await saveNewPassword() }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if isSubmitting {
+                                    ProgressView().tint(.black)
+                                }
+                                Text(isSubmitting ? "Aggiornamento..." : "Aggiorna Password")
+                                    .font(.headline.weight(.bold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 36)
+                        }
+                        .applePrimaryButtonStyle()
+                        .disabled(isSubmitting)
+                    }
+                    .padding(24)
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+            .navigationTitle("Nuova Password")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fine") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .interactiveDismissDisabled(isSubmitting)
+        .presentationDetents([.medium, .large])
+    }
+
+    private func saveNewPassword() async {
+        errorMessage = nil
+        guard newPassword.count >= 6 else {
+            errorMessage = "La password deve contenere almeno 6 caratteri."
+            Haptics.error()
+            return
+        }
+        guard newPassword == confirmPassword else {
+            errorMessage = "I campi Password e Conferma Password devono combaciare."
+            Haptics.error()
+            return
+        }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await authStore.updatePassword(newPassword)
+        } catch {
+            Haptics.error()
+            errorMessage = error.localizedDescription
         }
     }
 }

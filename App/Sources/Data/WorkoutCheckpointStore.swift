@@ -38,12 +38,28 @@ enum WorkoutCheckpointStore {
 
     static func loadMeta(userId: String) -> ActiveWorkoutCheckpointMeta? {
         guard let checkpoint = loadCheckpoint(userId: userId) else { return nil }
+        let safeIndex = min(max(0, checkpoint.currentExerciseIndex), checkpoint.scheda.exercises.count - 1)
+        let exercise = checkpoint.scheda.exercises[safeIndex]
+        let totalSets: Int = {
+            switch exercise.type {
+            case .pyramid:
+                return max(1, exercise.pyramidSteps?.count ?? 1)
+            case .emom:
+                return max(1, exercise.emomRounds ?? exercise.sets)
+            default:
+                return max(1, exercise.sets)
+            }
+        }()
         return ActiveWorkoutCheckpointMeta(
             schedaId: checkpoint.scheda.idScheda,
             workoutName: checkpoint.scheda.nome,
-            currentExerciseIndex: min(max(0, checkpoint.currentExerciseIndex), checkpoint.scheda.exercises.count - 1),
+            currentExerciseIndex: safeIndex,
             totalExercises: checkpoint.scheda.exercises.count,
-            savedAt: checkpoint.savedAt
+            savedAt: checkpoint.savedAt,
+            currentExerciseName: exercise.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? nil : exercise.name,
+            currentSetIndex: checkpoint.currentSetIndex,
+            totalSets: totalSets
         )
     }
 

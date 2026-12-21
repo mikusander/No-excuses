@@ -54,7 +54,10 @@ struct MainTabView: View {
 
     @ViewBuilder private func screen(_ tab: AppTab) -> some View {
         switch tab {
-        case .home: HomeView(userId: userId)
+        case .home:
+            HomeView(userId: userId) { targetTab in
+                selectedTab = targetTab
+            }
         case .schede: SchedeListView(userId: userId)
         case .storico: WorkoutHistoryView(userId: userId)
         case .opzioni: SettingsView(userId: userId)

@@ -32,6 +32,7 @@ final class AuthStore {
     var errorMessage: String?
     var infoMessage: String?
     var configError: String?
+    var isPasswordRecoveryPresented: Bool = false
 
     var isAuthenticated: Bool {
         userId != nil
@@ -92,6 +93,16 @@ final class AuthStore {
                 switch event {
                 case .signedOut:
                     self.clearLocalUser()
+                    self.isPasswordRecoveryPresented = false
+                    self.isLoading = false
+                case .passwordRecovery:
+                    if let session {
+                        await self.applySignedInUser(
+                            id: session.user.id.uuidString.lowercased(),
+                            email: session.user.email
+                        )
+                    }
+                    self.isPasswordRecoveryPresented = true
                     self.isLoading = false
                 case .signedIn, .initialSession, .tokenRefreshed, .userUpdated:
                     if let session {
@@ -142,13 +153,66 @@ final class AuthStore {
         }
     }
 
-    private struct ProfileUsernameUpdate: Encodable {
+    private struct ProfileUpsertPayload: Encodable {
+        let idUtente: String
         let username: String
+        let mail: String
         let updatedAt: String
 
         enum CodingKeys: String, CodingKey {
+            case idUtente = "id_utente"
             case username
+            case mail
             case updatedAt = "updated_at"
+        }
+    }
+
+    private struct ProfileIdRow: Decodable {
+        let idUtente: String
+
+        enum CodingKeys: String, CodingKey {
+            case idUtente = "id_utente"
+        }
+    }
+
+    private func ensureProfileExists(userId: String, email: String?) async {
+        guard let client = SupabaseManager.shared.client else { return }
+        do {
+            let existing: [ProfileIdRow] = try await client
+                .from("profili")
+                .select("id_utente")
+                .eq("id_utente", value: userId)
+                .limit(1)
+                .execute()
+                .value
+            if !existing.isEmpty { return }
+        } catch {
+            return
+        }
+
+        let mailValue = (email?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? "\(userId)@local.invalid"
+        let rawBase = String(mailValue.split(separator: "@").first ?? "atleta")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = String((rawBase.isEmpty ? "atleta" : rawBase).prefix(40))
+        let now = ISO8601DateFormatter.supabase.string(from: Date())
+
+        for attempt in 0..<6 {
+            let candidate = attempt == 0 ? base : "\(base)_\(Int.random(in: 100...9999))"
+            let payload = ProfileUpsertPayload(
+                idUtente: userId,
+                username: candidate,
+                mail: mailValue,
+                updatedAt: now
+            )
+            do {
+                try await client.from("profili").insert(payload).execute()
+                return
+            } catch {
+                let text = error.localizedDescription.lowercased()
+                let isDuplicate = text.contains("23505") || text.contains("duplicate") || text.contains("unique")
+                if !isDuplicate { return }
+            }
         }
     }
 
@@ -163,21 +227,50 @@ final class AuthStore {
             )
         }
         let client = try SupabaseManager.shared.requireClient()
-        let payload = ProfileUsernameUpdate(
+        let mailValue = (email?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? "\(userId)@local.invalid"
+        let payload = ProfileUpsertPayload(
+            idUtente: userId,
             username: trimmed,
+            mail: mailValue,
             updatedAt: ISO8601DateFormatter.supabase.string(from: Date())
         )
-        try await client
-            .from("profili")
-            .update(payload)
-            .eq("id_utente", value: userId)
-            .execute()
+        do {
+            try await client
+                .from("profili")
+                .upsert(payload)
+                .execute()
+        } catch {
+            let text = error.localizedDescription.lowercased()
+            if text.contains("23505") || text.contains("duplicate") || text.contains("unique") {
+                throw NSError(
+                    domain: "NoExcuses.Auth",
+                    code: 23505,
+                    userInfo: [NSLocalizedDescriptionKey: "Questo username è già in uso. Scegline un altro."]
+                )
+            }
+            throw error
+        }
         guard self.userId == userId else { throw AppDataError.unauthenticated }
         self.username = trimmed
         AppGroupStore.save(
             CachedAuthUser(id: userId, email: email, username: trimmed),
             fileName: CachedAuthUser.fileName
         )
+    }
+
+    func updatePassword(_ newPassword: String) async throws {
+        guard newPassword.count >= 6 else {
+            throw NSError(
+                domain: "NoExcuses.Auth",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "La password deve contenere almeno 6 caratteri."]
+            )
+        }
+        let client = try SupabaseManager.shared.requireClient()
+        try await client.auth.update(user: UserAttributes(password: newPassword))
+        isPasswordRecoveryPresented = false
+        Haptics.success()
     }
 
     func signIn(email: String, password: String) async {
@@ -217,7 +310,9 @@ final class AuthStore {
             let client = try SupabaseManager.shared.requireClient()
             let response = try await client.auth.signUp(email: trimmedEmail, password: password)
             if let session = response.session {
-                await applySignedInUser(id: session.user.id.uuidString.lowercased(), email: session.user.email)
+                let id = session.user.id.uuidString.lowercased()
+                await ensureProfileExists(userId: id, email: session.user.email)
+                await applySignedInUser(id: id, email: session.user.email)
                 Haptics.success()
             } else {
                 infoMessage = "Controlla la tua email per confermare l'account prima di accedere."

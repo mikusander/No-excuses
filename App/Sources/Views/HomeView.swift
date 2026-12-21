@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     let userId: String
+    var onSelectTab: (MainTabView.AppTab) -> Void = { _ in }
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @Environment(AuthStore.self) private var authStore
@@ -137,20 +138,27 @@ struct HomeView: View {
 
                 Spacer()
 
-                HStack(spacing: 5) {
-                    Image(systemName: "flame.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(homeStore.streakDays > 0 ? AppTheme.accent : AppTheme.subtleText)
-                    Text("\(homeStore.streakDays)")
-                        .font(.subheadline.monospacedDigit().weight(.bold))
-                        .foregroundStyle(.white)
-                    Text("gg")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(AppTheme.subtleText)
+                Button {
+                    Haptics.light()
+                    isCalendarPresented = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "flame.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(homeStore.streakDays > 0 ? AppTheme.accent : AppTheme.subtleText)
+                        Text("\(homeStore.streakDays)")
+                            .font(.subheadline.monospacedDigit().weight(.bold))
+                            .foregroundStyle(.white)
+                        Text("gg")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppTheme.subtleText)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .liquidGlassPill(interactive: false)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .liquidGlassPill(interactive: false)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Serie attiva: \(homeStore.streakDays) giorni. Apri calendario.")
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -166,6 +174,7 @@ struct HomeView: View {
                 }
                 .font(.title.weight(.black))
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
             }
         }
     }
@@ -202,9 +211,17 @@ struct HomeView: View {
                 Text(checkpoint.workoutName)
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.white)
-                Text("Esercizio \(checkpoint.currentExerciseIndex + 1) di \(max(1, checkpoint.totalExercises))")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.subtleText)
+                if let exName = checkpoint.currentExerciseName, let setIdx = checkpoint.currentSetIndex {
+                    let setDetail = checkpoint.totalSets.map { $0 > 0 ? " di \($0)" : "" } ?? ""
+                    Text("Esercizio: \(exName) · Set \(setIdx + 1)\(setDetail)")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.subtleText)
+                        .lineLimit(1)
+                } else {
+                    Text("Esercizio \(checkpoint.currentExerciseIndex + 1) di \(max(1, checkpoint.totalExercises))")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.subtleText)
+                }
             }
 
             Button {
@@ -235,11 +252,30 @@ struct HomeView: View {
 
     private var quickStartHeroCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("Avvio rapido", systemImage: "bolt.fill")
+            HStack(spacing: 8) {
+                if homeStore.recommendedIsNextInSequence {
+                    Label(
+                        "Prossimo in: \(homeStore.recommendedFolderName ?? "Cartella")",
+                        systemImage: "folder.fill"
+                    )
                     .font(.caption.weight(.bold))
                     .foregroundStyle(AppTheme.accent)
-                Spacer()
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(AppTheme.accent.opacity(0.16), in: Capsule())
+                } else {
+                    Label("Avvio rapido", systemImage: "bolt.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.accent)
+                }
+                Spacer(minLength: 4)
+                if let lastDate = homeStore.recommendedLastDateLabel {
+                    Text(lastDate)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(AppTheme.subtleText)
+                        .lineLimit(1)
+                }
             }
 
             if let scheda = homeStore.recommendedScheda {
@@ -248,7 +284,7 @@ struct HomeView: View {
                         .font(.title2.weight(.bold))
                         .foregroundStyle(.white)
                         .lineLimit(2)
-                    Text(homeStore.recommendedReason)
+                    Text(homeStore.recommendedSequenceLabel ?? homeStore.recommendedReason)
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.subtleText)
                         .lineLimit(1)
@@ -258,10 +294,13 @@ struct HomeView: View {
                     Haptics.medium()
                     previewScheda = scheda
                 } label: {
-                    Label("Inizia Allenamento", systemImage: "play.fill")
-                        .font(.headline.weight(.bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                    Label(
+                        homeStore.recommendedIsNextInSequence ? "Inizia Prossimo Workout" : "Allenati Subito",
+                        systemImage: "play.fill"
+                    )
+                    .font(.headline.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
                 }
                 .applePrimaryButtonStyle()
             } else if schedeStore.isLoading || syncManager.isSyncing {
@@ -349,18 +388,54 @@ struct HomeView: View {
         LazyVGrid(
             columns: Array(
                 repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.regular),
-                count: typeSize.isAccessibilitySize || schedeStore.schede.isEmpty ? 1 : 2),
+                count: typeSize.isAccessibilitySize ? 1 : 2
+            ),
             spacing: AppTheme.Spacing.regular
         ) {
-            bentoTile(icon: "bolt.fill", color: .yellow, title: "Modalità libera", subtitle: "Contatore e recupero") {
+            NavigationLink {
+                SelectWorkoutView(userId: userId)
+            } label: {
+                bentoTileContent(
+                    icon: "dumbbell.fill",
+                    color: AppTheme.accent,
+                    eyebrow: schedeStore.schede.isEmpty ? "Programma" : "\(schedeStore.schede.count) pronte",
+                    title: "Scegli Scheda",
+                    subtitle: "Allenamento guidato"
+                )
+            }
+            .buttonStyle(.plain)
+
+            bentoTile(
+                icon: "bolt.fill",
+                color: .yellow,
+                eyebrow: "Libero",
+                title: "Free Mode",
+                subtitle: "Contatore e recupero"
+            ) {
                 Haptics.light()
                 isFreeModePresented = true
             }
-            if !schedeStore.schede.isEmpty {
-                bentoTile(icon: "plus", color: AppTheme.accent, title: "Nuova scheda", subtitle: "Crea o importa") {
-                    Haptics.light()
-                    isNewSchedaEditorPresented = true
-                }
+
+            bentoTile(
+                icon: "clock.arrow.trianglehead.counterclockwise.rotate.90",
+                color: .blue,
+                eyebrow: "Sessioni",
+                title: "Storico",
+                subtitle: "Registro e progressi"
+            ) {
+                Haptics.light()
+                onSelectTab(.storico)
+            }
+
+            bentoTile(
+                icon: "plus.circle.fill",
+                color: .green,
+                eyebrow: "Crea",
+                title: "Nuova Scheda",
+                subtitle: "Editor allenamenti"
+            ) {
+                Haptics.light()
+                isNewSchedaEditorPresented = true
             }
         }
     }
@@ -368,40 +443,57 @@ struct HomeView: View {
     private func bentoTile(
         icon: String,
         color: Color,
+        eyebrow: String,
         title: String,
         subtitle: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Image(systemName: icon)
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(color)
-                        .frame(width: 40, height: 40)
-                        .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(AppTheme.subtleText.opacity(0.6))
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.subtleText)
-                        .lineLimit(1)
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
-            .fitnessCard(cornerRadius: 24)
+            bentoTileContent(icon: icon, color: color, eyebrow: eyebrow, title: title, subtitle: subtitle)
         }
         .buttonStyle(.plain)
+    }
+
+    private func bentoTileContent(
+        icon: String,
+        color: Color,
+        eyebrow: String,
+        title: String,
+        subtitle: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: icon)
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(color)
+                    .frame(width: 40, height: 40)
+                    .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(AppTheme.subtleText.opacity(0.6))
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(eyebrow.uppercased())
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.6)
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                Text(title)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.subtleText)
+                    .lineLimit(1)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 132, alignment: .leading)
+        .fitnessCard(cornerRadius: 24)
     }
 
     // MARK: - Helpers

@@ -107,6 +107,9 @@ struct ActiveWorkoutCheckpointMeta: Codable, Equatable, Sendable {
     var currentExerciseIndex: Int
     var totalExercises: Int
     var savedAt: Date
+    var currentExerciseName: String? = nil
+    var currentSetIndex: Int? = nil
+    var totalSets: Int? = nil
 }
 
 extension ISO8601DateFormatter {

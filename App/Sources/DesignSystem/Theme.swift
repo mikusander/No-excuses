@@ -25,6 +25,15 @@ enum AppTheme {
         static let card: CGFloat = 24
     }
 
+    static let folderColorPalette: [(name: String, hex: String)] = [
+        ("Arancione", "#FF5E00"),
+        ("Blu", "#3B82F6"),
+        ("Verde", "#10B981"),
+        ("Viola", "#A855F7"),
+        ("Rosa", "#F43F5E"),
+        ("Ambra", "#F59E0B"),
+    ]
+
     static func metric(_ size: CGFloat) -> Font {
         .system(size: size, weight: .black, design: .monospaced)
     }
@@ -45,6 +54,34 @@ extension Color {
             return
         }
         var cleaned = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch cleaned.lowercased() {
+        case "orange":
+            self = Color(hex: 0xFF5E00)
+            return
+        case "cyan":
+            self = Color(hex: 0x06B6D4)
+            return
+        case "blue":
+            self = Color(hex: 0x3B82F6)
+            return
+        case "emerald", "green":
+            self = Color(hex: 0x10B981)
+            return
+        case "purple":
+            self = Color(hex: 0xA855F7)
+            return
+        case "rose", "red":
+            self = Color(hex: 0xF43F5E)
+            return
+        case "amber":
+            self = Color(hex: 0xF59E0B)
+            return
+        case "yellow":
+            self = Color(hex: 0xEAB308)
+            return
+        default:
+            break
+        }
         if cleaned.hasPrefix("#") {
             cleaned.removeFirst()
         }

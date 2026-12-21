@@ -24,7 +24,7 @@ struct MonthlyCalendarSheet: View {
                 ScrollView {
                     VStack(spacing: 20) {
                         // Navigazione Mese
-                        HStack {
+                        HStack(spacing: 10) {
                             Button {
                                 shiftMonth(by: -1)
                             } label: {
@@ -32,14 +32,28 @@ struct MonthlyCalendarSheet: View {
                                     .font(.headline)
                                     .foregroundStyle(.white)
                                     .frame(width: 44, height: 44)
-                                    .background(AppTheme.secondarySurface, in: Circle())
+                                    .liquidGlassCircle()
                             }
+                            .buttonStyle(.plain)
                             .accessibilityLabel("Mese precedente")
                             Spacer()
                             Text(monthTitle)
                                 .font(.title3.weight(.bold))
                                 .foregroundStyle(.white)
                             Spacer()
+                            if !calendar.isDate(displayedMonth, equalTo: Date(), toGranularity: .month) {
+                                Button("Oggi") {
+                                    Haptics.light()
+                                    displayedMonth = Date()
+                                    selectedDayKey = SupabaseDateParser.localDayKey(from: Date(), calendar: calendar)
+                                }
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(AppTheme.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .liquidGlassPill(tint: AppTheme.accent)
+                                .buttonStyle(.plain)
+                            }
                             Button {
                                 shiftMonth(by: 1)
                             } label: {
@@ -47,8 +61,9 @@ struct MonthlyCalendarSheet: View {
                                     .font(.headline)
                                     .foregroundStyle(.white)
                                     .frame(width: 44, height: 44)
-                                    .background(AppTheme.secondarySurface, in: Circle())
+                                    .liquidGlassCircle()
                             }
+                            .buttonStyle(.plain)
                             .accessibilityLabel("Mese successivo")
                         }
 
@@ -137,6 +152,14 @@ struct MonthlyCalendarSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Chiudi") { dismiss() }
                         .foregroundStyle(AppTheme.accent)
+                }
+            }
+            .onAppear {
+                if selectedDayKey == nil {
+                    let todayKey = SupabaseDateParser.localDayKey(from: Date(), calendar: calendar)
+                    if activeDateKeys.contains(todayKey) {
+                        selectedDayKey = todayKey
+                    }
                 }
             }
         }

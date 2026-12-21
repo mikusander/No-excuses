@@ -189,23 +189,30 @@ struct FreeModeView: View {
             }
             .frame(width: 170, height: 170)
 
-            HStack(spacing: 8) {
-                ForEach(restPresets, id: \.self) { secs in
-                    let isSelected = restTotalSeconds == secs && !isRestRunning
-                    Button {
-                        Haptics.light()
-                        stopRest()
-                        restTotalSeconds = secs
-                        restRemainingSeconds = secs
-                    } label: {
-                        Text(secs >= 60 ? "\(secs / 60)'" + (secs % 60 > 0 ? "\(secs % 60)\"" : "") : "\(secs)s")
-                            .font(.caption.monospacedDigit().weight(.bold))
-                            .foregroundStyle(isSelected ? .black : .white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .liquidGlassPill(tint: isSelected ? AppTheme.accent : nil)
+            LiquidGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(restPresets, id: \.self) { secs in
+                        let isSelected = restTotalSeconds == secs && !isRestRunning
+                        Button {
+                            Haptics.light()
+                            stopRest()
+                            restTotalSeconds = secs
+                            restRemainingSeconds = secs
+                        } label: {
+                            Text(secs >= 60 ? "\(secs / 60)'" + (secs % 60 > 0 ? "\(secs % 60)\"" : "") : "\(secs)s")
+                                .font(.caption.monospacedDigit().weight(.bold))
+                                .foregroundStyle(isSelected ? .black : .white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background {
+                                    if isSelected {
+                                        Capsule().fill(AppTheme.accent)
+                                    }
+                                }
+                                .modifier(FreeModeChipGlassModifier(isSelected: isSelected))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
@@ -307,6 +314,18 @@ struct FreeModeView: View {
                     break
                 }
             }
+        }
+    }
+}
+
+private struct FreeModeChipGlassModifier: ViewModifier {
+    let isSelected: Bool
+
+    func body(content: Content) -> some View {
+        if isSelected {
+            content
+        } else {
+            content.liquidGlassPill(interactive: false)
         }
     }
 }

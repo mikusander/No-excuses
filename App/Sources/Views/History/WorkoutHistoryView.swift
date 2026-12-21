@@ -7,6 +7,7 @@ struct WorkoutHistoryView: View {
     @Environment(SchedeStore.self) private var schedeStore
     @Environment(HomeStore.self) private var homeStore
     @Environment(WorkoutSyncManager.self) private var syncManager
+    @Environment(NetworkMonitor.self) private var networkMonitor
 
     @State private var isReportPresented = false
     @State private var pendingDeleteRun: WorkoutRunDetail?
@@ -29,6 +30,10 @@ struct WorkoutHistoryView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
+                        if !networkMonitor.isOnline || syncManager.totalPendingCount > 0 {
+                            SyncStatusBanner(userId: userId)
+                        }
+
                         analyticsQuickAccessSection
 
                         filterChipsBar
@@ -81,18 +86,34 @@ struct WorkoutHistoryView: View {
                                         .padding(.horizontal, 4)
 
                                         ForEach(group.runs) { run in
-                                            NavigationLink {
-                                                WorkoutHistoryDetailView(userId: userId, runId: run.id)
-                                            } label: {
-                                                HistoryRunRowCard(run: run)
-                                            }
-                                            .buttonStyle(.plain)
-                                            .contextMenu {
-                                                Button(role: .destructive) {
+                                            HStack(spacing: 8) {
+                                                NavigationLink {
+                                                    WorkoutHistoryDetailView(userId: userId, runId: run.id)
+                                                } label: {
+                                                    HistoryRunRowCard(run: run)
+                                                }
+                                                .buttonStyle(.plain)
+                                                .contextMenu {
+                                                    Button(role: .destructive) {
+                                                        pendingDeleteRun = run
+                                                    } label: {
+                                                        Label("Elimina sessione", systemImage: "trash")
+                                                    }
+                                                }
+
+                                                Button {
+                                                    Haptics.warning()
                                                     pendingDeleteRun = run
                                                 } label: {
-                                                    Label("Elimina sessione", systemImage: "trash")
+                                                    Image(systemName: "trash")
+                                                        .font(.caption.weight(.semibold))
+                                                        .foregroundStyle(AppTheme.subtleText)
+                                                        .frame(width: 34, height: 34)
+                                                        .background(AppTheme.card, in: Circle())
+                                                        .overlay(Circle().strokeBorder(AppTheme.cardBorder, lineWidth: 0.75))
                                                 }
+                                                .buttonStyle(.plain)
+                                                .accessibilityLabel("Elimina \(run.displayName)")
                                             }
                                         }
                                     }
@@ -232,21 +253,28 @@ struct WorkoutHistoryView: View {
 
     private var filterChipsBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(filterOptions, id: \.label) { option in
-                    let isSelected = historyStore.selectedFilterDays == option.days
-                    Button {
-                        Haptics.light()
-                        historyStore.selectedFilterDays = option.days
-                    } label: {
-                        Text(option.label)
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(isSelected ? .black : .white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .liquidGlassPill(tint: isSelected ? AppTheme.accent : nil)
+            LiquidGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(filterOptions, id: \.label) { option in
+                        let isSelected = historyStore.selectedFilterDays == option.days
+                        Button {
+                            Haptics.light()
+                            historyStore.selectedFilterDays = option.days
+                        } label: {
+                            Text(option.label)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(isSelected ? .black : .white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background {
+                                    if isSelected {
+                                        Capsule().fill(AppTheme.accent)
+                                    }
+                                }
+                                .modifier(HistoryChipGlassModifier(isSelected: isSelected))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -347,5 +375,17 @@ struct HistoryRunRowCard: View {
         }
         .padding(14)
         .fitnessCard(cornerRadius: 20)
+    }
+}
+
+private struct HistoryChipGlassModifier: ViewModifier {
+    let isSelected: Bool
+
+    func body(content: Content) -> some View {
+        if isSelected {
+            content
+        } else {
+            content.liquidGlassPill(interactive: false)
+        }
     }
 }

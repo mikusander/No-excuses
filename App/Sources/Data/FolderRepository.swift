@@ -91,16 +91,55 @@ enum FolderRepository {
     }
 
     static func assignScheda(schedaId: Int, to folderId: String?, userId: String) -> FolderLocalState {
+        assignSchede(schedaIds: [schedaId], to: folderId, userId: userId)
+    }
+
+    static func assignSchede(schedaIds: [Int], to folderId: String?, userId: String) -> FolderLocalState {
         var state = loadState(userId: userId)
-        let key = String(schedaId)
+        guard !schedaIds.isEmpty else { return state }
+        let target = (folderId?.isEmpty == false) ? folderId : nil
         let now = ISO8601DateFormatter.supabase.string(from: Date())
-        if let folderId, !folderId.isEmpty {
-            state.assignments[key] = folderId
-            state.assignmentMeta[key] = FolderAssignmentMetaEntry(folderId: folderId, updatedAt: now)
-        } else {
-            state.assignments.removeValue(forKey: key)
-            state.assignmentMeta[key] = FolderAssignmentMetaEntry(folderId: nil, updatedAt: now)
+        let idKeys = Set(schedaIds.map(String.init))
+
+        // Rimuovi gli ID dalle altre cartelle in cui potevano trovarsi
+        for idx in state.folders.indices {
+            guard state.folders[idx].id != target,
+                var order = state.folders[idx].schedeOrder,
+                order.contains(where: { idKeys.contains($0) })
+            else { continue }
+            order.removeAll { idKeys.contains($0) }
+            state.folders[idx].schedeOrder = order
+            state.folders[idx].updatedAt = now
         }
+
+        // Aggiorna assegnazioni e meta LWW
+        for key in idKeys {
+            if let target {
+                state.assignments[key] = target
+                state.assignmentMeta[key] = FolderAssignmentMetaEntry(folderId: target, updatedAt: now)
+            } else {
+                state.assignments.removeValue(forKey: key)
+                state.assignmentMeta[key] = FolderAssignmentMetaEntry(folderId: nil, updatedAt: now)
+            }
+        }
+
+        // Accoda eventuali nuovi ID alla cartella target mantenendo l'ordine esistente
+        if let target, let idx = state.folders.firstIndex(where: { $0.id == target }) {
+            var order = state.folders[idx].schedeOrder ?? []
+            var changed = false
+            for schedaId in schedaIds {
+                let key = String(schedaId)
+                if !order.contains(key) {
+                    order.append(key)
+                    changed = true
+                }
+            }
+            if changed {
+                state.folders[idx].schedeOrder = order
+                state.folders[idx].updatedAt = now
+            }
+        }
+
         saveState(state, userId: userId)
         return state
     }

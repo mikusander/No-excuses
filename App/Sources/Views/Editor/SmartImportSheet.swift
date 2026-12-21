@@ -318,12 +318,14 @@ struct SmartImportSheet: View {
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
-                                Text(ex.type.badgeName)
-                                    .font(.caption2.weight(.black))
-                                    .foregroundStyle(.black)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(AppTheme.accent, in: Capsule())
+                                if ex.type != .reps {
+                                    Text(ex.type.badgeName)
+                                        .font(.caption2.weight(.black))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(AppTheme.accent, in: Capsule())
+                                }
                                 Text(ex.name)
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(isExcluded ? AppTheme.subtleText : .white)
