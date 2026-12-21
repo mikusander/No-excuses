@@ -12,6 +12,7 @@ struct ActiveWorkoutCheckpoint: Codable, Equatable, Sendable {
 
     var isResting: Bool
     var restEndDate: Date?
+    var pausedRestSeconds: Int?
     var restTotalSeconds: Int
     var pendingExerciseAdvance: Bool
     var pendingPyramidAdvance: Bool
@@ -45,6 +46,9 @@ struct QueuedCompletedWorkout: Identifiable, Codable, Equatable, Sendable {
     var durataTotaleSecondi: Int
     var executedAt: Date
     var notes: [String]
+    // Facoltativi per le code salvate dalle versioni precedenti.
+    var remoteWorkoutId: Int?
+    var executionTimestamp: String?
 }
 
 enum WorkoutSaveResult: Equatable, Sendable {

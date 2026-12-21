@@ -4,7 +4,7 @@ import Supabase
 /// Repository Supabase per schede ed esercizi, 100% compatibile con `workoutSaveHelper.ts` e `docs/database-schema.sql`.
 enum WorkoutSaveRepository {
     private static let defaultBlockNames: Set<String> = [
-        "superset", "circuito", "circuit", "emom", "emom circuit"
+        "superset", "circuito", "circuit", "emom", "emom circuit",
     ]
 
     // MARK: - DTO Inserimento
@@ -162,7 +162,8 @@ enum WorkoutSaveRepository {
 
     static func fetchAllSchede(userId: String) async throws -> [Scheda] {
         let client = try SupabaseManager.shared.requireClient()
-        let rows: [WorkoutSchemaAdapter.DbSchedaRow] = try await client
+        let rows: [WorkoutSchemaAdapter.DbSchedaRow] =
+            try await client
             .from("schede")
             .select(WorkoutSchemaAdapter.schedaFullSelectQuery)
             .eq("id_utente", value: userId)
@@ -174,7 +175,8 @@ enum WorkoutSaveRepository {
 
     static func fetchScheda(schedaId: Int) async throws -> Scheda {
         let client = try SupabaseManager.shared.requireClient()
-        let row: WorkoutSchemaAdapter.DbSchedaRow = try await client
+        let row: WorkoutSchemaAdapter.DbSchedaRow =
+            try await client
             .from("schede")
             .select(WorkoutSchemaAdapter.schedaFullSelectQuery)
             .eq("id_scheda", value: schedaId)
@@ -184,14 +186,15 @@ enum WorkoutSaveRepository {
         return WorkoutSchemaAdapter.toScheda(from: row)
     }
 
-    static func createScheda(userId: String, name: String, exercises: [Exercise]) async throws -> Scheda {
+    static func createHeader(userId: String, name: String) async throws -> Int {
         let client = try SupabaseManager.shared.requireClient()
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
             throw AppDataError.invalidData("Inserisci un nome per la scheda.")
         }
 
-        let created: DbSchedaId = try await client
+        let created: DbSchedaId =
+            try await client
             .from("schede")
             .insert(DbSchedaInsert(nome: trimmedName, idUtente: userId))
             .select("id_scheda")
@@ -199,8 +202,7 @@ enum WorkoutSaveRepository {
             .execute()
             .value
 
-        try await saveExercises(schedaId: created.idScheda, exercises: exercises)
-        return try await fetchScheda(schedaId: created.idScheda)
+        return created.idScheda
     }
 
     static func updateSchedaName(schedaId: Int, name: String) async throws {
@@ -225,25 +227,29 @@ enum WorkoutSaveRepository {
             .execute()
     }
 
-    static func duplicateScheda(userId: String, source: Scheda) async throws -> Scheda {
-        let copyName = "\(source.nome) (Copia)"
-        return try await createScheda(userId: userId, name: copyName, exercises: source.exercises)
-    }
-
     static func saveExercises(schedaId: Int, exercises: [Exercise]) async throws {
         let client = try SupabaseManager.shared.requireClient()
 
         // Raccoglie i container esistenti prima della sostituzione per pulizia orfani best-effort
-        let existingContainers: [DbExistingContainerIds] = (try? await client
-            .from("esecuzioni")
-            .select("id_superset, id_emom, id_piramide")
-            .eq("id_scheda", value: schedaId)
-            .execute()
-            .value) ?? []
+        let existingContainers: [DbExistingContainerIds] =
+            (try? await client
+                .from("esecuzioni")
+                .select("id_superset, id_emom, id_piramide")
+                .eq("id_scheda", value: schedaId)
+                .execute()
+                .value) ?? []
 
         let oldSupersetIds = Set(existingContainers.compactMap(\.idSuperset))
         let oldEmomIds = Set(existingContainers.compactMap(\.idEmom))
         let oldPiramideIds = Set(existingContainers.compactMap(\.idPiramide))
+
+        var ids: [String: Int] = [:]
+        func dictionaryId(_ name: String) async throws -> Int {
+            if let id = ids[name] { return id }
+            let id = try await ensureExerciseDictionaryId(name: name)
+            ids[name] = id
+            return id
+        }
 
         var rowsToInsert: [DbEsecuzioneInsert] = []
         var orderCounter = 1
@@ -260,7 +266,8 @@ enum WorkoutSaveRepository {
             let effectiveName = cleanName.isEmpty ? fallbackName : cleanName
             let customBlockName: String? = defaultBlockNames.contains(effectiveName.lowercased()) ? nil : effectiveName
             let parentNote = trimmedOptional(rawEx.instructionNote)
-            let transitionRest: Int? = (idx < exercises.count - 1 && rawEx.transitionRestSeconds > 0)
+            let transitionRest: Int? =
+                (idx < exercises.count - 1 && rawEx.transitionRestSeconds > 0)
                 ? rawEx.transitionRestSeconds
                 : nil
 
@@ -270,7 +277,8 @@ enum WorkoutSaveRepository {
                 let safeRounds = max(1, rawEx.sets)
                 let restSeconds = max(0, rawEx.restSeconds)
 
-                let superset: DbSupersetId = try await client
+                let superset: DbSupersetId =
+                    try await client
                     .from("superset")
                     .insert(DbSupersetInsert(roundTotali: safeRounds))
                     .select("id_superset")
@@ -281,10 +289,11 @@ enum WorkoutSaveRepository {
                 let subs = rawEx.subExercises ?? []
                 for (subIdx, sub) in subs.enumerated() {
                     let subClean = normalizeExerciseName(sub.name)
-                    let subName = subClean.isEmpty
+                    let subName =
+                        subClean.isEmpty
                         ? (isCircuit ? "Stazione \(subIdx + 1)" : "Esercizio \(subIdx + 1)")
                         : subClean
-                    let idEsercizio = try await ensureExerciseDictionaryId(name: subName)
+                    let idEsercizio = try await dictionaryId(subName)
                     let isDuration = sub.type.isDurationBased
 
                     var meta: [String: Any] = [:]
@@ -337,7 +346,8 @@ enum WorkoutSaveRepository {
                 let safeEmomDuration = max(1, rawEx.emomRoundDuration ?? 60)
                 let restSeconds = max(0, rawEx.restSeconds)
 
-                let emom: DbEmomId = try await client
+                let emom: DbEmomId =
+                    try await client
                     .from("emom")
                     .insert(DbEmomInsert(roundTotali: safeEmomRounds, durataRoundSecondi: safeEmomDuration))
                     .select("id_emom")
@@ -349,7 +359,7 @@ enum WorkoutSaveRepository {
                 for (subIdx, sub) in subs.enumerated() {
                     let subClean = normalizeExerciseName(sub.name)
                     let subName = subClean.isEmpty ? "Esercizio \(subIdx + 1)" : subClean
-                    let idEsercizio = try await ensureExerciseDictionaryId(name: subName)
+                    let idEsercizio = try await dictionaryId(subName)
                     let isDuration = sub.type.isDurationBased
 
                     var meta: [String: Any] = [:]
@@ -389,7 +399,8 @@ enum WorkoutSaveRepository {
                 }
 
             case .pyramid:
-                let piramide: DbPiramideId = try await client
+                let piramide: DbPiramideId =
+                    try await client
                     .from("piramide")
                     .insert(EmptyInsert())
                     .select("id_piramide")
@@ -397,7 +408,7 @@ enum WorkoutSaveRepository {
                     .execute()
                     .value
 
-                let idEsercizio = try await ensureExerciseDictionaryId(name: effectiveName)
+                let idEsercizio = try await dictionaryId(effectiveName)
                 let steps = rawEx.pyramidSteps ?? []
                 for (stepIdx, step) in steps.enumerated() {
                     var stepMeta: [String: Any] = [:]
@@ -430,7 +441,7 @@ enum WorkoutSaveRepository {
                 }
 
             case .reps, .isometry, .cardio:
-                let idEsercizio = try await ensureExerciseDictionaryId(name: effectiveName)
+                let idEsercizio = try await dictionaryId(effectiveName)
                 let isDuration = rawEx.type == .isometry || rawEx.type == .cardio
                 let restSeconds = max(0, rawEx.restSeconds)
 
@@ -466,19 +477,18 @@ enum WorkoutSaveRepository {
             }
         }
 
-        // Sostituisce le righe vecchie solo dopo aver preparato tutto il payload
-        try await client
-            .from("esecuzioni")
-            .delete()
-            .eq("id_scheda", value: schedaId)
-            .execute()
-
-        if !rowsToInsert.isEmpty {
-            try await client
-                .from("esecuzioni")
-                .insert(rowsToInsert)
-                .execute()
+        guard !rowsToInsert.isEmpty else {
+            throw AppDataError.invalidData("La scheda deve contenere almeno un esercizio valido.")
         }
+        // L'indice univoco ux_esecuzioni_scheda_ordine consente di aggiornare
+        // il blocco in un'unica richiesta prima di rimuovere l'eventuale coda.
+        try await client.from("esecuzioni")
+            .upsert(rowsToInsert, onConflict: "id_scheda,ordine")
+            .execute()
+        try await client.from("esecuzioni").delete()
+            .eq("id_scheda", value: schedaId)
+            .gt("ordine", value: rowsToInsert.count)
+            .execute()
 
         // Cleanup best-effort dei container orfani precedenti
         if !oldSupersetIds.isEmpty {
@@ -498,7 +508,8 @@ enum WorkoutSaveRepository {
         let client = try SupabaseManager.shared.requireClient()
         let normalized = normalizeExerciseName(name)
 
-        let existing: [DbEsercizioLookup] = try await client
+        let existing: [DbEsercizioLookup] =
+            try await client
             .from("esercizi")
             .select("id_esercizio")
             .eq("nome", value: normalized)
@@ -511,7 +522,8 @@ enum WorkoutSaveRepository {
         }
 
         do {
-            let inserted: DbEsercizioLookup = try await client
+            let inserted: DbEsercizioLookup =
+                try await client
                 .from("esercizi")
                 .insert(DbEsercizioInsert(nome: normalized))
                 .select("id_esercizio")
@@ -521,7 +533,8 @@ enum WorkoutSaveRepository {
             return inserted.idEsercizio
         } catch {
             // Gestisce eventuale race condition tra client
-            let afterRace: [DbEsercizioLookup] = try await client
+            let afterRace: [DbEsercizioLookup] =
+                try await client
                 .from("esercizi")
                 .select("id_esercizio")
                 .eq("nome", value: normalized)

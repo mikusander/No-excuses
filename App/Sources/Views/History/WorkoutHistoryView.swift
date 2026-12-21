@@ -16,11 +16,12 @@ struct WorkoutHistoryView: View {
         ("Tutti", nil),
         ("7g", 7),
         ("30g", 30),
-        ("90g", 90)
+        ("90g", 90),
     ]
 
     var body: some View {
         @Bindable var bindableHistory = historyStore
+        let groups = historyStore.runsGroupedByMonth
 
         NavigationStack {
             ZStack {
@@ -50,10 +51,11 @@ struct WorkoutHistoryView: View {
                             ContentUnavailableView(
                                 "Nessun Allenamento",
                                 systemImage: "calendar.badge.clock",
-                                description: Text("Completa la tua prima sessione per vedere qui lo storico, i grafici trend e i report periodici.")
+                                description: Text(
+                                    "Completa la tua prima sessione per vedere qui lo storico, i grafici trend e i report periodici.")
                             )
                             .padding(.top, 24)
-                        } else if historyStore.filteredRuns.isEmpty {
+                        } else if groups.isEmpty {
                             ContentUnavailableView(
                                 "Nessun Risultato",
                                 systemImage: "magnifyingglass",
@@ -62,8 +64,8 @@ struct WorkoutHistoryView: View {
                             .padding(.top, 24)
                         } else {
                             LazyVStack(alignment: .leading, spacing: 20) {
-                                ForEach(historyStore.runsGroupedByMonth, id: \.title) { group in
-                                    VStack(alignment: .leading, spacing: 10) {
+                                ForEach(groups, id: \.title) { group in
+                                    LazyVStack(alignment: .leading, spacing: 10) {
                                         HStack {
                                             Text(group.title)
                                                 .font(.headline.weight(.bold))
@@ -134,7 +136,7 @@ struct WorkoutHistoryView: View {
             }
             .task(id: userId) {
                 if historyStore.runs.isEmpty {
-                    historyStore.loadLocalFirst(userId: userId)
+                    await historyStore.loadLocalFirst(userId: userId)
                 }
             }
         }
@@ -164,11 +166,11 @@ struct WorkoutHistoryView: View {
                             .foregroundStyle(AppTheme.subtleText)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Report Periodico")
+                        Text("Report periodico")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        Text("Volume, streak & PR")
+                        Text("Volume, costanza e record")
                             .font(.caption)
                             .foregroundStyle(AppTheme.subtleText)
                             .lineLimit(1)
@@ -252,11 +254,9 @@ struct WorkoutHistoryView: View {
         do {
             try await historyStore.deleteRun(run, userId: userId)
             Haptics.success()
-            await homeStore.loadDashboard(
-                userId: userId,
-                schede: schedeStore.schede,
-                folderState: schedeStore.folderState
-            )
+            homeStore.updateDashboard(
+                userId: userId, history: historyStore.runs,
+                schede: schedeStore.schede, folderState: schedeStore.folderState)
         } catch {
             Haptics.error()
             actionError = "Impossibile eliminare la sessione: \(error.localizedDescription)"
@@ -299,9 +299,13 @@ struct HistoryRunRowCard: View {
                 }
 
                 if let date = run.executionDate {
-                    Text(date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute().locale(Locale(identifier: "it_IT"))).capitalized)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.subtleText)
+                    Text(
+                        date.formatted(
+                            .dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute().locale(Locale(identifier: "it_IT"))
+                        ).capitalized
+                    )
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.subtleText)
                 }
 
                 HStack(spacing: 8) {

@@ -10,10 +10,12 @@ enum WorkoutHistoryRepository {
 
     // MARK: - DTO PostgREST
 
-    private struct EmptyDecodable: Decodable {}
+    private struct DiscardedValue: Decodable {
+        init(from decoder: Decoder) {}
+    }
 
     /// Decodifica resilientemente `exercises_snapshot`: se un singolo elemento legacy è malformato viene saltato.
-    private struct LossyExerciseList: Decodable, Sendable {
+    struct LossyExerciseList: Decodable, Sendable {
         let exercises: [Exercise]
 
         init(from decoder: Decoder) throws {
@@ -22,13 +24,16 @@ enum WorkoutHistoryRepository {
                 self.exercises = []
                 return
             }
-            var container = try decoder.unkeyedContainer()
+            guard var container = try? decoder.unkeyedContainer() else {
+                self.exercises = []
+                return
+            }
             var items: [Exercise] = []
             while !container.isAtEnd {
                 if let decoded = try? container.decode(Exercise.self) {
                     items.append(decoded)
                 } else {
-                    _ = try? container.decode(EmptyDecodable.self)
+                    if try !container.decodeNil() { _ = try container.decode(DiscardedValue.self) }
                 }
             }
             self.exercises = items
@@ -46,7 +51,7 @@ enum WorkoutHistoryRepository {
     }
 
     private struct DbNoteRow: Decodable, Sendable {
-        let idNota: Int?
+        let idNota: Int
         let testo: String
         let createdAt: String?
 
@@ -112,29 +117,49 @@ enum WorkoutHistoryRepository {
 
     // MARK: - API Pubblica
 
-    static func loadCachedCloudRuns(userId: String) -> [WorkoutRunDetail] {
-        AppGroupStore.load([WorkoutRunDetail].self, fileName: cacheFileName(userId: userId)) ?? []
+    static let cache = Cache()
+
+    actor Cache {
+        private func cloudRuns(_ userId: String) -> [WorkoutRunDetail] {
+            AppGroupStore.load([WorkoutRunDetail].self, fileName: cacheFileName(userId: userId)) ?? []
+        }
+
+        func load(userId: String) -> [WorkoutRunDetail] {
+            mergeWithOfflineQueue(cloudRuns: cloudRuns(userId), userId: userId)
+        }
+
+        func replace(_ runs: [WorkoutRunDetail], userId: String) -> (runs: [WorkoutRunDetail], saved: Bool) {
+            let saved = AppGroupStore.save(runs, fileName: cacheFileName(userId: userId))
+            return (mergeWithOfflineQueue(cloudRuns: runs, userId: userId), saved)
+        }
+
+        func update(id: Int, run: WorkoutRunDetail?, userId: String) {
+            var cached = cloudRuns(userId)
+            guard let index = cached.firstIndex(where: { $0.idWorkout == id }) else { return }
+            if let run { cached[index] = run } else { cached.remove(at: index) }
+            AppGroupStore.save(cached, fileName: cacheFileName(userId: userId))
+        }
     }
 
-    static func loadCachedRuns(userId: String) -> [WorkoutRunDetail] {
-        let cloud = loadCachedCloudRuns(userId: userId)
-        return mergeWithOfflineQueue(cloudRuns: cloud, userId: userId)
-    }
-
-    static func fetchAndCacheRuns(userId: String, limit: Int = 300) async throws -> [WorkoutRunDetail] {
+    static func fetchRuns(userId: String) async throws -> [WorkoutRunDetail] {
         let client = try SupabaseManager.shared.requireClient()
-        let rows: [DbHistoryRunRow] = try await client
-            .from("workout_run")
-            .select("id_workout, id_scheda, workout_name_snapshot, exercises_snapshot, durata_totale_secondi, data_esecuzione, schede(id_scheda, nome), note_workout(id_nota, testo, created_at)")
-            .eq("id_utente", value: userId)
-            .order("data_esecuzione", ascending: false)
-            .limit(limit)
-            .execute()
-            .value
-
-        let cloudRuns = rows.map { $0.toDomain() }
-        AppGroupStore.save(cloudRuns, fileName: cacheFileName(userId: userId))
-        return mergeWithOfflineQueue(cloudRuns: cloudRuns, userId: userId)
+        let pageSize = 300
+        var runs: [WorkoutRunDetail] = []
+        var cursor: Int?
+        repeat {
+            try Task.checkCancellation()
+            let query = client.from("workout_run")
+                .select(
+                    "id_workout, id_scheda, workout_name_snapshot, exercises_snapshot, durata_totale_secondi, data_esecuzione, schede(id_scheda, nome), note_workout(id_nota, testo, created_at)"
+                )
+                .eq("id_utente", value: userId)
+            if let cursor { _ = query.lt("id_workout", value: cursor) }
+            let rows: [DbHistoryRunRow] = try await query.order("id_workout", ascending: false)
+                .limit(pageSize).execute().value
+            runs += rows.map { $0.toDomain() }
+            cursor = rows.count == pageSize ? rows.last?.idWorkout : nil
+        } while cursor != nil
+        return runs
     }
 
     static func updateWorkoutNotes(
@@ -150,7 +175,7 @@ enum WorkoutHistoryRepository {
         )
 
         if run.isPendingOfflineSync, let queuedId = run.offlineUuid {
-            _ = WorkoutRunRepository.updateQueuedNotes(
+            try await WorkoutRunRepository.updateQueuedNotes(
                 userId: userId,
                 queuedId: queuedId,
                 notes: taggedTexts
@@ -175,43 +200,46 @@ enum WorkoutHistoryRepository {
             )
         }
 
-        let client = try SupabaseManager.shared.requireClient()
-
-        try await client
-            .from("note_workout")
-            .delete()
-            .eq("id_workout", value: idWorkout)
-            .execute()
-
-        var insertedNotes: [WorkoutRunNote] = []
-        if !taggedTexts.isEmpty {
-            let payload = taggedTexts.map { DbNoteInsert(idWorkout: idWorkout, testo: $0) }
-            let rows: [DbNoteRow] = try await client
-                .from("note_workout")
-                .insert(payload)
-                .select("id_nota, testo, created_at")
-                .execute()
-                .value
-            insertedNotes = rows.map { row in
-                WorkoutRunNote(idNota: row.idNota, testo: row.testo, createdAt: row.createdAt)
-            }
-        }
+        let insertedNotes = try await replaceNotes(workoutId: idWorkout, texts: taggedTexts)
 
         var updatedRun = run
         updatedRun.notes = insertedNotes
 
-        var cached = loadCachedCloudRuns(userId: userId)
-        if let idx = cached.firstIndex(where: { $0.idWorkout == idWorkout }) {
-            cached[idx] = updatedRun
-            AppGroupStore.save(cached, fileName: cacheFileName(userId: userId))
-        }
-
+        await cache.update(id: idWorkout, run: updatedRun, userId: userId)
         return updatedRun
+    }
+
+    /// Inserisce prima i testi mancanti e cancella solo gli ID superati.
+    /// Un nuovo tentativo riconcilia anche un inserimento riuscito con risposta persa.
+    static func replaceNotes(workoutId: Int, texts: [String]) async throws -> [WorkoutRunNote] {
+        let client = try SupabaseManager.shared.requireClient()
+        let columns = "id_nota, testo, created_at"
+        var old: [DbNoteRow] = try await client.from("note_workout").select(columns)
+            .eq("id_workout", value: workoutId).execute().value
+        var kept: [DbNoteRow] = []
+        var missing: [DbNoteInsert] = []
+        for text in texts {
+            if let index = old.firstIndex(where: { $0.testo == text }) {
+                kept.append(old.remove(at: index))
+            } else {
+                missing.append(DbNoteInsert(idWorkout: workoutId, testo: text))
+            }
+        }
+        if !missing.isEmpty {
+            let added: [DbNoteRow] = try await client.from("note_workout")
+                .insert(missing).select(columns).execute().value
+            kept += added
+        }
+        if !old.isEmpty {
+            try await client.from("note_workout").delete().eq("id_workout", value: workoutId)
+                .in("id_nota", values: old.map(\.idNota)).execute()
+        }
+        return kept.map { WorkoutRunNote(idNota: $0.idNota, testo: $0.testo, createdAt: $0.createdAt) }
     }
 
     static func deleteWorkoutRun(userId: String, run: WorkoutRunDetail) async throws {
         if run.isPendingOfflineSync, let queuedId = run.offlineUuid {
-            WorkoutRunRepository.removeQueuedWorkout(userId: userId, queuedId: queuedId)
+            try await WorkoutRunRepository.removeQueuedWorkout(userId: userId, queuedId: queuedId)
             return
         }
 
@@ -224,9 +252,7 @@ enum WorkoutHistoryRepository {
             .eq("id_workout", value: idWorkout)
             .execute()
 
-        var cached = loadCachedCloudRuns(userId: userId)
-        cached.removeAll { $0.idWorkout == idWorkout }
-        AppGroupStore.save(cached, fileName: cacheFileName(userId: userId))
+        await cache.update(id: idWorkout, run: nil, userId: userId)
     }
 
     // MARK: - Helpers
@@ -258,14 +284,14 @@ enum WorkoutHistoryRepository {
             )
         }
 
-        // Evita duplicati se un workout offline è stato appena caricato ma non ancora rimosso
-        let existingIds = Set(cloudRuns.map(\.id))
-        let filteredPending = pendingRuns.filter { !existingIds.contains($0.id) }
-
-        return (filteredPending + cloudRuns).sorted { lhs, rhs in
-            let leftDate = lhs.executionDate ?? .distantPast
-            let rightDate = rhs.executionDate ?? .distantPast
-            return leftDate > rightDate
+        let pendingIds = Set(queue.compactMap(\.remoteWorkoutId))
+        let visible = cloudRuns.filter { run in
+            guard let id = run.idWorkout else { return true }
+            return !pendingIds.contains(id)
         }
+        return (pendingRuns + visible)
+            .map { ($0, $0.executionDate ?? .distantPast) }
+            .sorted { $0.1 > $1.1 }
+            .map(\.0)
     }
 }

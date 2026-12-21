@@ -4,6 +4,10 @@ struct SmartParseResult: Equatable, Sendable {
     var suggestedTitle: String?
     var exercises: [Exercise]
     var unparsedLines: [String]
+
+    func selected(excluding ids: Set<String>) -> [Exercise] {
+        exercises.filter { !ids.contains($0.id) }
+    }
 }
 
 /// Parser deterministico italiano/inglese per convertire testo libero o OCR in `[Exercise]`.
@@ -18,13 +22,14 @@ enum SmartWorkoutParser {
         6. Circuito 3 giri rec 90s: Squat 15 + Affondi 12 + Hollow Hold 30s
         """
 
-    private static let cardioKeywords = [
+    static let cardioKeywords = [
         "corsa", "run", "running", "sprint", "bike", "cyclette", "vogatore", "rowing",
-        "corda", "jump rope", "tapis", "treadmill", "camminata", "ellittica", "cardio", "hiit", "assault bike"
+        "corda", "jump rope", "tapis", "treadmill", "camminata", "ellittica", "cardio", "hiit", "assault bike",
     ]
 
     static func parse(_ rawText: String) -> SmartParseResult {
-        let rawLines = rawText
+        let rawLines =
+            rawText
             .components(separatedBy: .newlines)
             .map { cleanLine($0) }
             .filter { !$0.isEmpty }
@@ -34,17 +39,25 @@ enum SmartWorkoutParser {
         }
 
         var suggestedTitle: String?
-        var workingLines = rawLines
+        // Evita overflow nelle conversioni minuti/secondi anche con OCR corrotto.
+        var unparsed: [String] = []
+        var workingLines = rawLines.filter { line in
+            guard line.range(of: #"\d{8,}"#, options: .regularExpression) == nil else {
+                unparsed.append(line)
+                return false
+            }
+            return true
+        }
 
         // Se la prima riga non sembra un esercizio strutturato né un header gruppo, la usa come titolo scheda
         if let first = workingLines.first,
-           looksLikeWorkoutTitle(first) {
+            looksLikeWorkoutTitle(first)
+        {
             suggestedTitle = first
             workingLines.removeFirst()
         }
 
         var exercises: [Exercise] = []
-        var unparsed: [String] = []
 
         var i = 0
         while i < workingLines.count {
@@ -55,8 +68,9 @@ enum SmartWorkoutParser {
                 var groupLines: [String] = [stripAlphaGroupTag(line)]
                 var j = i + 1
                 while j < workingLines.count,
-                      let (nextPrefix, _) = parseAlphaGroupTag(workingLines[j]),
-                      nextPrefix == prefix {
+                    let (nextPrefix, _) = parseAlphaGroupTag(workingLines[j]),
+                    nextPrefix == prefix
+                {
                     groupLines.append(stripAlphaGroupTag(workingLines[j]))
                     j += 1
                 }
@@ -115,6 +129,12 @@ enum SmartWorkoutParser {
             i += 1
         }
 
+        exercises.removeAll { exercise in
+            guard !WorkoutLimits.validForImport(exercise) else { return false }
+            unparsed.append("\(exercise.name) — parametri oltre i limiti dell’editor")
+            return true
+        }
+
         // Assegna indici ordinati sequenziali
         for idx in exercises.indices {
             exercises[idx].orderIndex = idx
@@ -130,7 +150,8 @@ enum SmartWorkoutParser {
     // MARK: - Pulizia Riga & Titolo
 
     private static func cleanLine(_ raw: String) -> String {
-        var line = raw
+        var line =
+            raw
             .replacingOccurrences(of: "×", with: "x")
             .replacingOccurrences(of: "′", with: "'")
             .replacingOccurrences(of: "″", with: "\"")
@@ -226,12 +247,13 @@ enum SmartWorkoutParser {
             // Raccoglie eventuali righe successive brevi finché non si incontra un altro header
             var j = startIndex + 1
             while j < lines.count,
-                  !isEmomHeader(lines[j]),
-                  !isCircuitHeader(lines[j]),
-                  !isSupersetHeader(lines[j]),
-                  parseAlphaGroupTag(lines[j]) == nil,
-                  firstMatch(pattern: #"\d+\s*x\s*\d+"#, in: lines[j].lowercased()) == nil,
-                  rawSubTokens.count < 6 {
+                !isEmomHeader(lines[j]),
+                !isCircuitHeader(lines[j]),
+                !isSupersetHeader(lines[j]),
+                parseAlphaGroupTag(lines[j]) == nil,
+                firstMatch(pattern: #"\d+\s*x\s*\d+"#, in: lines[j].lowercased()) == nil,
+                rawSubTokens.count < 6
+            {
                 rawSubTokens.append(lines[j])
                 j += 1
                 consumed += 1
@@ -300,10 +322,11 @@ enum SmartWorkoutParser {
         } else {
             var j = startIndex + 1
             while j < lines.count,
-                  !isEmomHeader(lines[j]),
-                  !isCircuitHeader(lines[j]),
-                  !isSupersetHeader(lines[j]),
-                  rawSubTokens.count < 8 {
+                !isEmomHeader(lines[j]),
+                !isCircuitHeader(lines[j]),
+                !isSupersetHeader(lines[j]),
+                rawSubTokens.count < 8
+            {
                 if firstMatch(pattern: #"\d+\s*x\s*\d+"#, in: lines[j].lowercased()) != nil && !rawSubTokens.isEmpty {
                     break
                 }
@@ -344,8 +367,9 @@ enum SmartWorkoutParser {
                 detectedRest = rest
             }
             if detectedSets == nil,
-               let setCapture = firstCapture(pattern: #"(\d+)\s*x\s*(\d+|max)"#, in: line.lowercased()),
-               let s = Int(setCapture) {
+                let setCapture = firstCapture(pattern: #"(\d+)\s*x\s*(\d+|max)"#, in: line.lowercased()),
+                let s = Int(setCapture)
+            {
                 detectedSets = max(1, s)
             }
             if let sub = parseSubExercise(line) {
@@ -378,7 +402,8 @@ enum SmartWorkoutParser {
         }
 
         // Evita falsi positivi quando la riga non ha almeno 3 step numerici
-        let repNumbers = seqMatch
+        let repNumbers =
+            seqMatch
             .components(separatedBy: CharacterSet(charactersIn: "-/"))
             .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         guard repNumbers.count >= 3 else { return nil }
@@ -396,7 +421,8 @@ enum SmartWorkoutParser {
         // Estrae sequenza pesi opzionale es. "60-70-80-85kg"
         var stepWeights: [Double?] = Array(repeating: nil, count: repNumbers.count)
         if let weightSeq = firstCapture(pattern: #"(\d+(?:[.,]\d+)?(?:\s*[-/]\s*\d+(?:[.,]\d+)?){2,})\s*kg\b"#, in: line.lowercased()) {
-            let parsedWeights = weightSeq
+            let parsedWeights =
+                weightSeq
                 .components(separatedBy: CharacterSet(charactersIn: "-/"))
                 .compactMap { parseDoubleIT($0) }
             for idx in 0..<min(repNumbers.count, parsedWeights.count) {
@@ -408,7 +434,8 @@ enum SmartWorkoutParser {
             line = removeWeightToken(from: line)
         }
 
-        line = line
+        line =
+            line
             .replacingOccurrences(of: seqMatch, with: " ")
             .replacingOccurrences(of: #"(?i)\b(piramidale|piramide|pyramid)\b"#, with: " ", options: .regularExpression)
         let name = cleanExerciseName(line)
@@ -534,7 +561,8 @@ enum SmartWorkoutParser {
 
         // 4. Durata singola senza "x": "Corsa 20 min", "Plank 90s", "Cyclette 15'"
         if let durMatch = firstMatch(pattern: #"\b(\d{1,2}'\d{0,2}\"?|\d+\s*(?:sec|s\b|min|'))\b"#, in: lower),
-           let dur = parseDurationSeconds(durMatch) {
+            let dur = parseDurationSeconds(durMatch)
+        {
             let namePart = stripPattern(pattern: #"\b(?:\d{1,2}'\d{0,2}\"?|\d+\s*(?:sec|s\b|min|'))\b"#, from: line)
             let name = cleanExerciseName(namePart)
             guard !name.isEmpty else { return nil }
@@ -596,7 +624,8 @@ enum SmartWorkoutParser {
 
         // Durata: "Plank 45s", "45s Plank", "Hollow Hold 1'00\""
         if let durToken = firstMatch(pattern: #"\b(\d{1,2}'\d{0,2}\"?|\d+\s*(?:sec|s\b|min|\"|'))\b"#, in: lower),
-           let dur = parseDurationSeconds(durToken) {
+            let dur = parseDurationSeconds(durToken)
+        {
             let namePart = stripPattern(pattern: #"\b(?:\d{1,2}'\d{0,2}\"?|\d+\s*(?:sec|s\b|min|\"|'))\b"#, from: line)
             let name = cleanExerciseName(namePart)
             guard !name.isEmpty else { return nil }
@@ -628,7 +657,8 @@ enum SmartWorkoutParser {
 
         // Numero reps iniziale: "10 Burpees"
         if let leading = firstGroups(pattern: #"^(\d{1,3})\s+(.+)$"#, in: line),
-           let reps = Int(leading[0]) {
+            let reps = Int(leading[0])
+        {
             let name = cleanExerciseName(leading[1])
             guard !name.isEmpty else { return nil }
             return SubExercise(name: name, type: .reps, reps: reps, weightKg: weight, instructionNote: note)
@@ -636,7 +666,8 @@ enum SmartWorkoutParser {
 
         // Numero reps finale: "Croci 12" o "Burpees x10"
         if let trailing = firstGroups(pattern: #"^(.+?)\s+x?(\d{1,3})$"#, in: line),
-           let reps = Int(trailing[1]) {
+            let reps = Int(trailing[1])
+        {
             let name = cleanExerciseName(trailing[0])
             guard !name.isEmpty else { return nil }
             return SubExercise(name: name, type: .reps, reps: reps, weightKg: weight, instructionNote: note)
@@ -647,174 +678,4 @@ enum SmartWorkoutParser {
         return SubExercise(name: name, type: .reps, reps: 10, weightKg: weight, instructionNote: note)
     }
 
-    // MARK: - Estrattori Token (Peso / Recupero / Durata / Note)
-
-    private static func extractWeightKg(from text: String) -> Double? {
-        if let raw = firstCapture(pattern: #"(?:@\s*)?(\d+(?:[.,]\d+)?)\s*kg\b"#, in: text.lowercased()) {
-            return parseDoubleIT(raw)
-        }
-        if let raw = firstCapture(pattern: #"@\s*(\d+(?:[.,]\d+)?)\b"#, in: text.lowercased()) {
-            return parseDoubleIT(raw)
-        }
-        return nil
-    }
-
-    private static func removeWeightToken(from text: String) -> String {
-        var s = stripPattern(pattern: #"(?:@\s*)?\d+(?:[.,]\d+)?\s*kg\b"#, from: text)
-        s = stripPattern(pattern: #"@\s*\d+(?:[.,]\d+)?\b"#, from: s)
-        return s
-    }
-
-    private static func extractRestSeconds(from text: String) -> Int? {
-        let lower = text.lowercased()
-        if let raw = firstCapture(pattern: #"(?:rec\.?|rest|pausa|recupero)\s*(\d{1,2}'\d{0,2}\"?|\d+\s*(?:sec|s\b|min|m\b|'|\" ))"#, in: lower) {
-            return parseDurationSeconds(raw)
-        }
-        if let raw = firstCapture(pattern: #"(?:rec\.?|rest|pausa|recupero)\s*(\d{1,3})\b"#, in: lower), let v = Int(raw) {
-            return v <= 10 ? v * 60 : v
-        }
-        if let raw = firstCapture(pattern: #"\((\d{1,2}'\d{0,2}\"?|\d+\s*(?:sec|s|min|'))\)"#, in: lower) {
-            return parseDurationSeconds(raw)
-        }
-        return nil
-    }
-
-    private static func removeRestToken(from text: String) -> String {
-        var s = stripPattern(pattern: #"(?:rec\.?|rest|pausa|recupero)\s*(?:\d{1,2}'\d{0,2}\"?|\d+\s*(?:sec|s\b|min|m\b|'|\" )|\d{1,3}\b)"#, from: text)
-        s = stripPattern(pattern: #"\(\s*(?:\d{1,2}'\d{0,2}\"?|\d+\s*(?:sec|s|min|'))\s*\)"#, from: s)
-        return s
-    }
-
-    private static func parseDurationSeconds(_ rawToken: String) -> Int? {
-        let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
-        // Formato "1'30\"" o "2'"
-        if token.contains("'") {
-            let comps = token
-                .replacingOccurrences(of: "\"", with: "")
-                .components(separatedBy: "'")
-            guard let mins = Int(comps[0].trimmingCharacters(in: .whitespaces)) else { return nil }
-            let secs = comps.count > 1 ? (Int(comps[1].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
-            return max(0, mins * 60 + secs)
-        }
-
-        if let numStr = firstCapture(pattern: #"(\d+)"#, in: token), let num = Int(numStr) {
-            if token.contains("min") || (token.hasSuffix("m") && !token.hasSuffix("ms")) {
-                return max(0, num * 60)
-            }
-            return max(0, num)
-        }
-        return nil
-    }
-
-    private static func extractParenNote(from text: String) -> String? {
-        guard let raw = firstCapture(pattern: #"\(([^)]+)\)"#, in: text) else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        // Ignora parentesi che contengono solo tempo/recupero
-        if firstMatch(pattern: #"^\d{1,2}'\d{0,2}\"?$|^\d+\s*(sec|s|min|'|\"|kg)$"#, in: trimmed.lowercased()) != nil {
-            return nil
-        }
-        return trimmed
-    }
-
-    private static func removeParenNote(from text: String) -> String {
-        stripPattern(pattern: #"\([^)]*\)"#, from: text)
-    }
-
-    private static func removeMetaTokens(from text: String) -> String {
-        var s = removeRestToken(from: text)
-        s = removeParenNote(from: s)
-        return s.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func cleanExerciseName(_ raw: String) -> String {
-        var s = raw
-            .replacingOccurrences(of: ":", with: " ")
-            .replacingOccurrences(of: "|", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        while s.hasSuffix("-") || s.hasSuffix(",") || s.hasSuffix(".") {
-            s.removeLast()
-            s = s.trimmingCharacters(in: .whitespaces)
-        }
-        return s
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-    }
-
-    private static func parseDoubleIT(_ raw: String) -> Double? {
-        let normalized = raw.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        return Double(normalized)
-    }
-
-    private static func isCardioName(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        return cardioKeywords.contains { lower.contains($0) }
-    }
-
-    private static func isIsometryName(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        let keys = ["plank", "hold", "wall sit", "isometr", "hollow", "l-sit", "dead hang", "sedia", "ponte"]
-        return keys.contains { lower.contains($0) }
-    }
-
-    // MARK: - Alpha Group Tag (A1, A2, B1, B2)
-
-    private static func parseAlphaGroupTag(_ line: String) -> (String, Int)? {
-        guard let groups = firstGroups(pattern: #"^([A-Za-z])(\d)[\.\)\-\s]"#, in: line),
-              let index = Int(groups[1]) else {
-            return nil
-        }
-        return (groups[0].uppercased(), index)
-    }
-
-    private static func stripAlphaGroupTag(_ line: String) -> String {
-        stripLeadingRegex(pattern: #"^[A-Za-z]\d[\.\)\-\s]+\s*"#, from: line)
-    }
-
-    // MARK: - Regex Helpers
-
-    private static func firstMatch(pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        let range = NSRange(text.startIndex..., in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range),
-              let swiftRange = Range(match.range, in: text) else { return nil }
-        return String(text[swiftRange])
-    }
-
-    private static func firstCapture(pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        let range = NSRange(text.startIndex..., in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range),
-              match.numberOfRanges > 1,
-              let swiftRange = Range(match.range(at: 1), in: text) else { return nil }
-        return String(text[swiftRange])
-    }
-
-    private static func firstGroups(pattern: String, in text: String) -> [String]? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        let range = NSRange(text.startIndex..., in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range),
-              match.numberOfRanges > 1 else { return nil }
-        var result: [String] = []
-        for idx in 1..<match.numberOfRanges {
-            if let r = Range(match.range(at: idx), in: text) {
-                result.append(String(text[r]))
-            }
-        }
-        return result
-    }
-
-    private static func stripPattern(pattern: String, from text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return text }
-        let range = NSRange(text.startIndex..., in: text)
-        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
-    }
-
-    private static func stripLeadingRegex(pattern: String, from text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return text }
-        let range = NSRange(text.startIndex..., in: text)
-        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
-    }
 }

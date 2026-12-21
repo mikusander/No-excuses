@@ -54,9 +54,11 @@ final class WorkoutVoiceCommandManager {
     private var lastCommandTimestamp: Date = .distantPast
     @ObservationIgnored
     private var shouldKeepListening: Bool = false
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var hasInputTap = false
 
     func toggleListening() {
-        if isListening {
+        if isListening || shouldKeepListening {
             stopListening()
         } else {
             Task { await startListening() }
@@ -64,6 +66,9 @@ final class WorkoutVoiceCommandManager {
     }
 
     func startListening() async {
+        guard !shouldKeepListening else { return }
+        let token = UUID()
+        generation = token
         errorMessage = nil
         shouldKeepListening = true
 
@@ -74,6 +79,7 @@ final class WorkoutVoiceCommandManager {
         }
 
         let speechStatus = await requestSpeechAuthorization()
+        guard generation == token else { return }
         guard speechStatus == .authorized else {
             errorMessage = "Autorizza il riconoscimento vocale nelle Impostazioni iPhone."
             shouldKeepListening = false
@@ -81,6 +87,7 @@ final class WorkoutVoiceCommandManager {
         }
 
         let micAllowed = await AVAudioApplication.requestRecordPermission()
+        guard generation == token else { return }
         guard micAllowed else {
             errorMessage = "Autorizza l'uso del microfono nelle Impostazioni iPhone."
             shouldKeepListening = false
@@ -88,36 +95,41 @@ final class WorkoutVoiceCommandManager {
         }
 
         guard shouldKeepListening else { return }
-        startRecognitionSession(with: recognizer)
+        await startRecognitionSession(with: recognizer)
     }
 
     func stopListening() {
+        let wasActive = isListening || WorkoutAudioManager.shared.isVoiceRecognitionActive
+        generation = UUID()
         shouldKeepListening = false
+        clearBadgeTask?.cancel()
+        lastRecognizedCommand = nil
         restartTask?.cancel()
         restartTask = nil
         teardownEngine()
         isListening = false
         WorkoutAudioManager.shared.isVoiceRecognitionActive = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if wasActive { WorkoutAudioManager.shared.restoreExternalAudio() }
     }
 
     // MARK: - Gestione Sessione Audio
 
-    private func startRecognitionSession(with recognizer: SFSpeechRecognizer) {
+    private func startRecognitionSession(with recognizer: SFSpeechRecognizer) async {
+        let token = UUID()
+        generation = token
         teardownEngine()
         lastProcessedCharCount = 0
 
+        WorkoutAudioManager.shared.isVoiceRecognitionActive = true
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .mixWithOthers])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            try await WorkoutAudioSession.shared.activate(recording: true)
         } catch {
+            guard generation == token else { return }
             errorMessage = "Impossibile avviare la sessione microfono."
-            shouldKeepListening = false
+            stopListening()
             return
         }
-
-        WorkoutAudioManager.shared.isVoiceRecognitionActive = true
+        guard generation == token, shouldKeepListening else { return }
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
@@ -125,7 +137,12 @@ final class WorkoutVoiceCommandManager {
 
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
-        inputNode.removeTap(onBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            errorMessage = "Microfono non disponibile. Controlla il dispositivo audio e riprova."
+            stopListening()
+            return
+        }
+        hasInputTap = true
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             request.append(buffer)
         }
@@ -145,12 +162,13 @@ final class WorkoutVoiceCommandManager {
                 let transcript = result.bestTranscription.formattedString
                 let isFinal = result.isFinal
                 Task { @MainActor [weak self] in
+                    guard self?.generation == token else { return }
                     self?.handleTranscript(transcript, isFinal: isFinal)
                 }
             }
             if error != nil {
                 Task { @MainActor [weak self] in
-                    guard let self, self.shouldKeepListening else { return }
+                    guard let self, self.generation == token, self.shouldKeepListening else { return }
                     self.scheduleSessionRestart()
                 }
             }
@@ -161,7 +179,7 @@ final class WorkoutVoiceCommandManager {
         restartTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 45_000_000_000)
             guard !Task.isCancelled, let self, self.shouldKeepListening, let rec = self.speechRecognizer else { return }
-            self.startRecognitionSession(with: rec)
+            await self.startRecognitionSession(with: rec)
         }
     }
 
@@ -171,7 +189,7 @@ final class WorkoutVoiceCommandManager {
         restartTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled, let self, self.shouldKeepListening else { return }
-            self.startRecognitionSession(with: rec)
+            await self.startRecognitionSession(with: rec)
         }
     }
 
@@ -179,7 +197,10 @@ final class WorkoutVoiceCommandManager {
         if audioEngine.isRunning {
             audioEngine.stop()
         }
-        audioEngine.inputNode.removeTap(onBus: 0)
+        if hasInputTap {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            hasInputTap = false
+        }
         recognitionRequest?.endAudio()
         recognitionRequest = nil
         recognitionTask?.cancel()
@@ -221,7 +242,8 @@ final class WorkoutVoiceCommandManager {
             showRecognizedBadge(command.displayLabel)
             Haptics.medium()
             onCommand?(command)
-        } else if isFinal {
+        }
+        if isFinal {
             scheduleSessionRestart()
         }
     }
@@ -234,7 +256,7 @@ final class WorkoutVoiceCommandManager {
             (.skipRest, ["salta recupero", "salta", "riparti", "via"]),
             (.addRestTime, ["più tempo", "piu tempo", "aggiungi", "più quindici", "piu quindici", "più trenta", "piu trenta"]),
             (.toggleTimer, ["pausa", "ferma", "avvia", "inizia"]),
-            (.completePrimary, ["fine set", "completato", "fatto", "finito", "avanti", "prossimo"])
+            (.completePrimary, ["fine set", "completato", "fatto", "finito", "avanti", "prossimo"]),
         ]
 
         for (cmd, keywords) in rules {

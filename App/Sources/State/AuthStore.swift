@@ -17,7 +17,14 @@ private struct ProfileRow: Decodable {
 @MainActor
 @Observable
 final class AuthStore {
-    var userId: String?
+    var userId: String? {
+        didSet {
+            if oldValue != userId {
+                username = nil
+                HomeStore.changeAccount(to: userId)
+            }
+        }
+    }
     var email: String?
     var username: String?
     var isLoading: Bool = true
@@ -109,6 +116,7 @@ final class AuthStore {
             self.username = cachedName
         }
         await refreshProfileUsername(userId: id)
+        guard self.userId == id else { return }
         AppGroupStore.save(
             CachedAuthUser(id: id, email: email, username: self.username),
             fileName: CachedAuthUser.fileName
@@ -118,14 +126,15 @@ final class AuthStore {
     func refreshProfileUsername(userId: String) async {
         guard let client = SupabaseManager.shared.client else { return }
         do {
-            let rows: [ProfileRow] = try await client
+            let rows: [ProfileRow] =
+                try await client
                 .from("profili")
                 .select("username")
                 .eq("id_utente", value: userId)
                 .limit(1)
                 .execute()
                 .value
-            if let name = rows.first?.username, !name.isEmpty {
+            if self.userId == userId, let name = rows.first?.username, !name.isEmpty {
                 self.username = name
             }
         } catch {
@@ -146,11 +155,11 @@ final class AuthStore {
     func updateUsername(_ rawName: String) async throws {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let userId else { return }
-        guard trimmed.count >= 2 else {
+        guard (2...50).contains(trimmed.count) else {
             throw NSError(
                 domain: "NoExcuses.Auth",
                 code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Inserisci un nome di almeno 2 caratteri."]
+                userInfo: [NSLocalizedDescriptionKey: "Inserisci un nome tra 2 e 50 caratteri."]
             )
         }
         let client = try SupabaseManager.shared.requireClient()
@@ -163,6 +172,7 @@ final class AuthStore {
             .update(payload)
             .eq("id_utente", value: userId)
             .execute()
+        guard self.userId == userId else { throw AppDataError.unauthenticated }
         self.username = trimmed
         AppGroupStore.save(
             CachedAuthUser(id: userId, email: email, username: trimmed),

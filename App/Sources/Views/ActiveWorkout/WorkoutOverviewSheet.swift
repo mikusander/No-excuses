@@ -4,6 +4,7 @@ struct WorkoutOverviewSheet: View {
     let store: ActiveWorkoutStore
     let schedeStore: SchedeStore
 
+    @Environment(WorkoutSyncManager.self) private var syncManager
     @Environment(\.dismiss) private var dismiss
 
     @State private var isEditingGeneralNote = false
@@ -45,10 +46,12 @@ struct WorkoutOverviewSheet: View {
                         .foregroundStyle(AppTheme.accent)
                 }
             }
-            .sheet(isPresented: Binding(
-                get: { editingExerciseIndex != nil },
-                set: { if !$0 { editingExerciseIndex = nil } }
-            )) {
+            .sheet(
+                isPresented: Binding(
+                    get: { editingExerciseIndex != nil },
+                    set: { if !$0 { editingExerciseIndex = nil } }
+                )
+            ) {
                 if let idx = editingExerciseIndex, store.scheda.exercises.indices.contains(idx) {
                     LiveExerciseEditSheet(
                         exercise: store.scheda.exercises[idx],
@@ -61,16 +64,19 @@ struct WorkoutOverviewSheet: View {
                                 at: idx,
                                 updated: updated,
                                 persistToTemplate: persistToTemplate,
-                                schedeStore: schedeStore
+                                schedeStore: schedeStore,
+                                syncManager: syncManager
                             )
                         }
                     }
                 }
             }
-            .sheet(isPresented: Binding(
-                get: { editingNoteIndex != nil },
-                set: { if !$0 { editingNoteIndex = nil } }
-            )) {
+            .sheet(
+                isPresented: Binding(
+                    get: { editingNoteIndex != nil },
+                    set: { if !$0 { editingNoteIndex = nil } }
+                )
+            ) {
                 if let idx = editingNoteIndex, store.scheda.exercises.indices.contains(idx) {
                     ExerciseNoteSheet(
                         exerciseName: store.scheda.exercises[idx].name,

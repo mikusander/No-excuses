@@ -1,4 +1,24 @@
-# No-Excuses
+# No-Excuses per iPhone
+
+Il branch `ios-native` contiene l’app SwiftUI per iOS 18 e versioni successive, i widget e le Live Activities. Lo schema condiviso con la web app è documentato in [docs/database-schema.sql](docs/database-schema.sql). Lo script include comandi di ricostruzione distruttivi e va consultato come riferimento.
+
+## Avvio locale
+
+1. Installa Xcode 26 o successivo e XcodeGen.
+2. Per l’accesso online configura localmente `Config/Secrets.xcconfig` seguendo [il modello](Config/Secrets.xcconfig.example). Usa esclusivamente la chiave pubblicabile del client.
+3. Genera il progetto con `xcodegen generate` e apri lo schema NoExcuses in Xcode.
+4. Seleziona un simulatore iPhone e avvia i test con ⌘U. I test usano dati temporanei e non richiedono un account Supabase.
+
+Per controllare la sola logica Foundation su macOS esegui `bash Scripts/test-core.sh`. Il comando crea un pacchetto temporaneo, esegue Swift Testing e rimuove il pacchetto.
+
+## Struttura nativa
+
+- `App/Sources` contiene viste, store, servizi e accesso ai dati.
+- `Shared` contiene i modelli e lo storage dell’App Group.
+- `Widgets` contiene il widget di costanza e il riepilogo della sessione attiva.
+- `Tests` contiene test della logica, della persistenza e dei layout compatti.
+
+## Documentazione storica della web app
 
 A multimodal web app for **hands-free, eyes-free workout tracking** — no smartwatch required.
 

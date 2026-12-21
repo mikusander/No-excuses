@@ -330,7 +330,7 @@ enum MuscleGroup: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct WeekdayStat: Identifiable, Equatable, Sendable {
-    let id: Int // 0 = Lun ... 6 = Dom
+    let id: Int  // 0 = Lun ... 6 = Dom
     let label: String
     let count: Int
 }

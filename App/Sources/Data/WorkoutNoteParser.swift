@@ -16,7 +16,8 @@ enum WorkoutNoteParser {
             guard !trimmed.isEmpty else { continue }
 
             guard trimmed.hasPrefix("["),
-                  let closingBracket = trimmed.firstIndex(of: "]") else {
+                let closingBracket = trimmed.firstIndex(of: "]")
+            else {
                 generalParts.append(trimmed)
                 continue
             }
@@ -41,7 +42,8 @@ enum WorkoutNoteParser {
                 } else {
                     let normalizedTagName = normalizeName(parsed.exerciseName)
                     if !normalizedTagName.isEmpty,
-                       let matchIdx = normalizedExerciseNames.firstIndex(where: { $0 == normalizedTagName }) {
+                        let matchIdx = normalizedExerciseNames.firstIndex(where: { $0 == normalizedTagName })
+                    {
                         exerciseParts[matchIdx, default: []].append(body)
                     } else if zeroBasedIndex >= 0 {
                         exerciseParts[zeroBasedIndex, default: []].append(body)
@@ -55,7 +57,8 @@ enum WorkoutNoteParser {
             // Fallback: tag non riconosciuto → cerca match per nome esercizio esatto o tratta come generale
             let normalizedTag = normalizeName(tag)
             if !normalizedTag.isEmpty,
-               let matchIdx = normalizedExerciseNames.firstIndex(where: { $0 == normalizedTag }) {
+                let matchIdx = normalizedExerciseNames.firstIndex(where: { $0 == normalizedTag })
+            {
                 exerciseParts[matchIdx, default: []].append(body)
             } else {
                 generalParts.append(trimmed)
@@ -79,19 +82,35 @@ enum WorkoutNoteParser {
         generalNote: String,
         exerciseNotesByIndex: [Int: String]
     ) -> [String] {
-        WorkoutRunRepository.buildTaggedNotes(
-            exercises: exercises,
-            generalNote: generalNote,
-            exerciseNotesByIndex: exerciseNotesByIndex
-        )
+        var result: [String] = []
+        let trimmedGeneral = generalNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedGeneral.isEmpty {
+            result.append("[Scheda] \(trimmedGeneral)")
+        }
+        for idx in exerciseNotesByIndex.keys.sorted() {
+            guard let raw = exerciseNotesByIndex[idx] else { continue }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let exerciseName: String
+            if exercises.indices.contains(idx) {
+                let candidate = exercises[idx].name.trimmingCharacters(in: .whitespacesAndNewlines)
+                exerciseName = candidate.isEmpty ? "Esercizio \(idx + 1)" : candidate
+            } else {
+                exerciseName = "Esercizio \(idx + 1)"
+            }
+            result.append("[\(idx + 1). \(exerciseName)] \(trimmed)")
+        }
+        return result
     }
 
     static func normalizeName(_ raw: String) -> String {
-        let folded = raw
+        let folded =
+            raw
             .folding(options: .diacriticInsensitive, locale: Locale(identifier: "it_IT"))
             .lowercased()
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return folded
+        return
+            folded
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")

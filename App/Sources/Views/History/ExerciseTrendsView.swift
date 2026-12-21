@@ -1,5 +1,5 @@
-import SwiftUI
 import Charts
+import SwiftUI
 
 struct ExerciseTrendsView: View {
     @Environment(HistoryStore.self) private var historyStore
@@ -19,13 +19,13 @@ struct ExerciseTrendsView: View {
 
             if historyStore.exerciseTrends.isEmpty {
                 ContentUnavailableView(
-                    "Nessun Trend Disponibile",
+                    "Nessun andamento disponibile",
                     systemImage: "chart.xyaxis.line",
                     description: Text("Completa almeno una sessione per monitorare la progressione di carichi, 1RM e ripetizioni.")
                 )
             } else if filteredTrends.isEmpty {
                 ContentUnavailableView(
-                    "Nessun Esercizio Trovato",
+                    "Nessun esercizio trovato",
                     systemImage: "magnifyingglass",
                     description: Text("Prova a cercare un altro esercizio.")
                 )
@@ -179,9 +179,11 @@ struct ExerciseTrendDetailView: View {
                         .font(.headline)
                         .foregroundStyle(.white)
                     if let selectedPoint, let v = selectedPoint.value(for: selectedMetric) {
-                        Text("\(selectedPoint.date.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "it_IT")))) · \(formattedValue(v, metric: selectedMetric))")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(AppTheme.accentLight)
+                        Text(
+                            "\(selectedPoint.date.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "it_IT")))) · \(formattedValue(v, metric: selectedMetric))"
+                        )
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.accentLight)
                     } else {
                         Text("Tocca una sessione in basso per evidenziarla")
                             .font(.caption)
@@ -315,9 +317,12 @@ struct ExerciseTrendDetailView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(point.date.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "it_IT"))).capitalized)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.white)
+                                Text(
+                                    point.date.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "it_IT")))
+                                        .capitalized
+                                )
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
                                 Text("\(point.workoutName) · \(point.setsCount) set")
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.subtleText)

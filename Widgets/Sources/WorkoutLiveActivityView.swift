@@ -14,12 +14,13 @@ struct WorkoutLiveActivityWidget: Widget {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(accent)
                     Spacer()
-                    if let endDate = context.state.timerEndDate, !context.state.isPaused, endDate > Date() {
-                        Text(timerInterval: Date()...endDate, countsDown: true)
+                    let now = Date()
+                    if let endDate = context.state.timerEndDate, !context.state.isPaused, endDate > now {
+                        Text(timerInterval: now...endDate, countsDown: true)
                             .font(.title3.monospacedDigit().weight(.black))
                             .foregroundStyle(.white)
                     } else {
-                        Text(phaseLabel(context.state.phase))
+                        Text(context.state.phase == .rest && context.state.isPaused ? "IN PAUSA" : phaseLabel(context.state.phase))
                             .font(.caption.weight(.black))
                             .foregroundStyle(.white.opacity(0.8))
                     }
@@ -45,8 +46,9 @@ struct WorkoutLiveActivityWidget: Widget {
                         .foregroundStyle(accent)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if let endDate = context.state.timerEndDate, !context.state.isPaused, endDate > Date() {
-                        Text(timerInterval: Date()...endDate, countsDown: true)
+                    let now = Date()
+                    if let endDate = context.state.timerEndDate, !context.state.isPaused, endDate > now {
+                        Text(timerInterval: now...endDate, countsDown: true)
                             .font(.headline.monospacedDigit().weight(.black))
                             .foregroundStyle(.white)
                     }
@@ -68,8 +70,9 @@ struct WorkoutLiveActivityWidget: Widget {
                 Image(systemName: "flame.fill")
                     .foregroundStyle(accent)
             } compactTrailing: {
-                if let endDate = context.state.timerEndDate, !context.state.isPaused, endDate > Date() {
-                    Text(timerInterval: Date()...endDate, countsDown: true)
+                let now = Date()
+                if let endDate = context.state.timerEndDate, !context.state.isPaused, endDate > now {
+                    Text(timerInterval: now...endDate, countsDown: true)
                         .font(.caption2.monospacedDigit().weight(.bold))
                         .frame(maxWidth: 44)
                 } else {

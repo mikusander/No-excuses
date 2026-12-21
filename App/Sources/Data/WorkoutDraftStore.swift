@@ -9,12 +9,13 @@ enum WorkoutDraftStore {
         return "new_workout_draft_\(safe.isEmpty ? "guest" : safe).json"
     }
 
-    static func save(_ draft: WorkoutDraft, userId: String) {
+    @discardableResult
+    static func save(_ draft: WorkoutDraft, userId: String) -> Bool {
         if draft.isEmpty {
             clear(userId: userId)
-            return
+            return true
         }
-        AppGroupStore.save(draft, fileName: fileName(for: userId))
+        return AppGroupStore.save(draft, fileName: fileName(for: userId))
     }
 
     static func load(userId: String) -> WorkoutDraft? {

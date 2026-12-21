@@ -75,12 +75,29 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         ENABLE_USER_SCRIPT_SANDBOXING: YES
 
+  NoExcusesTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.noexcuses.workout.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/No Excuses.app/No Excuses"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+    dependencies:
+      - target: NoExcuses
+
 schemes:
   NoExcuses:
     build:
       targets:
         NoExcuses: all
         NoExcusesWidgets: all
+    test:
+      targets:
+        - NoExcusesTests
     run:
       config: Debug
     archive:

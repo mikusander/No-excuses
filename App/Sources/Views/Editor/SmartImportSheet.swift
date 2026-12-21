@@ -17,12 +17,12 @@ struct SmartImportSheet: View {
     @State private var isCameraPresented: Bool = false
     @State private var showUnparsedDetails: Bool = false
 
-    private var parsedResult: SmartParseResult {
-        SmartWorkoutParser.parse(inputText)
-    }
+    @State private var parsedResult = SmartParseResult(exercises: [], unparsedLines: [])
+    @State private var parsedText = ""
 
     private var selectedExercises: [Exercise] {
-        parsedResult.exercises.filter { !excludedIds.contains($0.id) }
+        guard parsedText == inputText else { return [] }
+        return parsedResult.selected(excluding: excludedIds)
     }
 
     var body: some View {
@@ -32,7 +32,7 @@ struct SmartImportSheet: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        sourceActionsBar
+                        sourceActionsBar.disabled(isProcessingOCR)
 
                         if isProcessingOCR {
                             HStack(spacing: 12) {
@@ -113,6 +113,18 @@ struct SmartImportSheet: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
+            }
+            .task(id: inputText) {
+                let text = inputText
+                guard text != parsedText else { return }
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                let result = await Task.detached(priority: .userInitiated) {
+                    SmartWorkoutParser.parse(text)
+                }.value
+                guard !Task.isCancelled, text == inputText else { return }
+                parsedResult = result
+                parsedText = text
+                excludedIds.removeAll()
             }
             .onChange(of: selectedPhotoItem) { _, item in
                 guard let item else { return }
@@ -234,7 +246,9 @@ struct SmartImportSheet: View {
                 }
             }
 
-            if result.exercises.isEmpty {
+            if parsedText != inputText {
+                ProgressView("Analisi in corso…")
+            } else if result.exercises.isEmpty {
                 Text("Incolla una scheda, scatta una foto o tocca \"Esempio\" per vedere l'anteprima automatica.")
                     .font(.subheadline)
                     .foregroundStyle(AppTheme.subtleText)
@@ -288,6 +302,7 @@ struct SmartImportSheet: View {
                                 .foregroundStyle(isExcluded ? .green : AppTheme.subtleText)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(isExcluded ? "Includi \(ex.name)" : "Escludi \(ex.name)")
                     }
                     .padding(12)
                     .fitnessCard(cornerRadius: 16)
@@ -320,15 +335,20 @@ struct SmartImportSheet: View {
     // MARK: - OCR Helpers
 
     private func handlePhotoPickerItem(_ item: PhotosPickerItem) async {
-        defer { selectedPhotoItem = nil }
+        isProcessingOCR = true
+        defer {
+            selectedPhotoItem = nil
+            isProcessingOCR = false
+        }
         ocrError = nil
         do {
-            guard let data = try await item.loadTransferable(type: Data.self),
-                  let image = UIImage(data: data) else {
+            guard let data = try await item.loadTransferable(type: Data.self) else {
                 ocrError = "Impossibile caricare l'immagine selezionata."
                 return
             }
-            await runOCR(on: image)
+            inputText = try await WorkoutOCRService.recognizeText(data: data)
+            excludedIds.removeAll()
+            Haptics.success()
         } catch {
             ocrError = "Errore apertura immagine: \(error.localizedDescription)"
         }

@@ -4,6 +4,7 @@ struct SchedeListView: View {
     let userId: String
 
     @Environment(SchedeStore.self) private var schedeStore
+    @Environment(HistoryStore.self) private var historyStore
     @Environment(HomeStore.self) private var homeStore
     @Environment(WorkoutSyncManager.self) private var syncManager
     @Environment(NetworkMonitor.self) private var networkMonitor
@@ -31,36 +32,9 @@ struct SchedeListView: View {
                 List {
                     if !networkMonitor.isOnline || syncManager.totalPendingCount > 0 {
                         Section {
-                            Button {
-                                Task {
-                                    await syncManager.syncAll(
-                                        userId: userId,
-                                        schedeStore: schedeStore,
-                                        homeStore: homeStore
-                                    )
-                                }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: networkMonitor.isOnline ? "arrow.triangle.2.circlepath.circle.fill" : "icloud.slash.fill")
-                                        .foregroundStyle(networkMonitor.isOnline ? AppTheme.accent : .orange)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(networkMonitor.isOnline ? "Modifiche in attesa di sync" : "Modalità Offline")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(.white)
-                                        Text(syncManager.totalPendingCount > 0
-                                             ? "\(syncManager.totalPendingCount) elementi da sincronizzare"
-                                             : "Le modifiche verranno inviate al ritorno online.")
-                                            .font(.caption)
-                                            .foregroundStyle(AppTheme.subtleText)
-                                    }
-                                    Spacer()
-                                    if syncManager.isSyncing {
-                                        ProgressView().controlSize(.small).tint(AppTheme.accent)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .listRowBackground(Color.orange.opacity(0.12))
+                            SyncStatusBanner(userId: userId)
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets())
                         }
                     }
 
@@ -135,7 +109,7 @@ struct SchedeListView: View {
                                     }
                                     Button {
                                         Task {
-                                            await schedeStore.duplicateScheda(scheda, userId: userId)
+                                            await schedeStore.duplicateScheda(scheda, userId: userId, syncManager: syncManager)
                                             homeStore.updateRecommendations(
                                                 schede: schedeStore.schede,
                                                 folderState: schedeStore.folderState
@@ -191,7 +165,7 @@ struct SchedeListView: View {
 
                                     Button {
                                         Task {
-                                            await schedeStore.duplicateScheda(scheda, userId: userId)
+                                            await schedeStore.duplicateScheda(scheda, userId: userId, syncManager: syncManager)
                                         }
                                     } label: {
                                         Label("Duplica scheda", systemImage: "plus.square.on.square")
@@ -231,7 +205,8 @@ struct SchedeListView: View {
                     await syncManager.syncAll(
                         userId: userId,
                         schedeStore: schedeStore,
-                        homeStore: homeStore
+                        homeStore: homeStore,
+                        historyStore: historyStore
                     )
                 }
             }
@@ -266,10 +241,13 @@ struct SchedeListView: View {
             .sheet(item: $previewScheda) { scheda in
                 SchedaPreviewSheet(userId: userId, initialScheda: scheda)
             }
-            .sheet(isPresented: $isCreateSchedaPresented, onDismiss: {
-                importedNameForEditor = nil
-                importedExercisesForEditor = nil
-            }) {
+            .sheet(
+                isPresented: $isCreateSchedaPresented,
+                onDismiss: {
+                    importedNameForEditor = nil
+                    importedExercisesForEditor = nil
+                }
+            ) {
                 WorkoutEditorView(
                     userId: userId,
                     initialFolderId: schedeStore.selectedFolderId,
@@ -309,10 +287,13 @@ struct SchedeListView: View {
             } message: {
                 Text("Organizza le tue schede in cartelle sincronizzate su tutti i dispositivi.")
             }
-            .alert("Rinomina Cartella", isPresented: Binding(
-                get: { renamingFolder != nil },
-                set: { if !$0 { renamingFolder = nil } }
-            )) {
+            .alert(
+                "Rinomina Cartella",
+                isPresented: Binding(
+                    get: { renamingFolder != nil },
+                    set: { if !$0 { renamingFolder = nil } }
+                )
+            ) {
                 TextField("Nuovo nome", text: $renameFolderDraft)
                 Button("Annulla", role: .cancel) { renamingFolder = nil }
                 Button("Salva") {
@@ -378,7 +359,8 @@ struct SchedeListView: View {
 
     private var selectedSectionTitle: String {
         if let id = schedeStore.selectedFolderId,
-           let folder = schedeStore.folders.first(where: { $0.id == id }) {
+            let folder = schedeStore.folders.first(where: { $0.id == id })
+        {
             return folder.name
         }
         return "Tutte le schede (\(schedeStore.filteredSchede.count))"

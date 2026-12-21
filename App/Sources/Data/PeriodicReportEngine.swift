@@ -2,298 +2,6 @@ import Foundation
 
 /// Motore puro e veloce per il calcolo di metriche, trend esercizi (`Swift Charts`) e report periodici.
 enum PeriodicReportEngine {
-    struct UnpackedEntry: Sendable {
-        let rawName: String
-        let normalizedName: String
-        let exerciseIndex: Int
-        let setsCount: Int
-        let isDurationBased: Bool
-        let maxWeightKg: Double?
-        let estimated1RM: Double?
-        let totalVolumeKg: Double
-        let totalReps: Int
-        let bestSingleSetReps: Int
-        let maxDurationSeconds: Int
-    }
-
-    // MARK: - Unpacking Esercizi
-
-    static func unpack(exercises: [Exercise]) -> [UnpackedEntry] {
-        var entries: [UnpackedEntry] = []
-
-        for (index, ex) in exercises.enumerated() {
-            switch ex.type {
-            case .reps:
-                let name = sanitizedName(ex.name, fallbackIndex: index)
-                let sets = max(1, ex.sets)
-                let weight = positiveWeight(ex.weightKg)
-                let records = validPositiveRecords(ex.completedSetsRecords)
-
-                let totalReps: Int
-                let bestSetReps: Int
-                if isMaxTarget(ex.reps), !records.isEmpty {
-                    let intReps = records.map { Int($0.rounded()) }
-                    totalReps = intReps.reduce(0, +)
-                    bestSetReps = intReps.max() ?? 0
-                } else {
-                    let r = max(0, ex.reps)
-                    totalReps = r * sets
-                    bestSetReps = r
-                }
-
-                let volume = weight.map { $0 * Double(totalReps) } ?? 0
-                let e1rm = epley1RM(weightKg: weight, reps: bestSetReps)
-
-                entries.append(UnpackedEntry(
-                    rawName: name,
-                    normalizedName: WorkoutNoteParser.normalizeName(name),
-                    exerciseIndex: index,
-                    setsCount: sets,
-                    isDurationBased: false,
-                    maxWeightKg: weight,
-                    estimated1RM: e1rm,
-                    totalVolumeKg: volume,
-                    totalReps: totalReps,
-                    bestSingleSetReps: bestSetReps,
-                    maxDurationSeconds: 0
-                ))
-
-            case .isometry, .cardio:
-                let name = sanitizedName(ex.name, fallbackIndex: index)
-                let sets = max(1, ex.sets)
-                let weight = positiveWeight(ex.weightKg)
-                let records = validPositiveRecords(ex.completedSetsRecords)
-                let maxDur: Int
-                if isMaxTarget(ex.durationSeconds), !records.isEmpty {
-                    maxDur = Int((records.max() ?? 0).rounded())
-                } else if !records.isEmpty {
-                    maxDur = max(ex.durationSeconds, Int((records.max() ?? 0).rounded()))
-                } else {
-                    maxDur = max(0, ex.durationSeconds)
-                }
-
-                entries.append(UnpackedEntry(
-                    rawName: name,
-                    normalizedName: WorkoutNoteParser.normalizeName(name),
-                    exerciseIndex: index,
-                    setsCount: sets,
-                    isDurationBased: true,
-                    maxWeightKg: weight,
-                    estimated1RM: nil,
-                    totalVolumeKg: 0,
-                    totalReps: 0,
-                    bestSingleSetReps: 0,
-                    maxDurationSeconds: maxDur
-                ))
-
-            case .pyramid:
-                let name = sanitizedName(ex.name, fallbackIndex: index)
-                let steps = ex.pyramidSteps ?? []
-                guard !steps.isEmpty else {
-                    let sets = max(1, ex.sets)
-                    let weight = positiveWeight(ex.weightKg)
-                    let totalReps = max(0, ex.reps) * sets
-                    entries.append(UnpackedEntry(
-                        rawName: name,
-                        normalizedName: WorkoutNoteParser.normalizeName(name),
-                        exerciseIndex: index,
-                        setsCount: sets,
-                        isDurationBased: false,
-                        maxWeightKg: weight,
-                        estimated1RM: epley1RM(weightKg: weight, reps: max(0, ex.reps)),
-                        totalVolumeKg: weight.map { $0 * Double(totalReps) } ?? 0,
-                        totalReps: totalReps,
-                        bestSingleSetReps: max(0, ex.reps),
-                        maxDurationSeconds: 0
-                    ))
-                    continue
-                }
-
-                var maxW: Double?
-                var best1RM: Double?
-                var totalVol: Double = 0
-                var totalReps = 0
-                var bestSingleReps = 0
-
-                for step in steps {
-                    let stepW = positiveWeight(step.weightKg ?? ex.weightKg)
-                    let r = max(0, step.reps)
-                    totalReps += r
-                    bestSingleReps = max(bestSingleReps, r)
-                    if let stepW {
-                        maxW = max(maxW ?? 0, stepW)
-                        totalVol += stepW * Double(r)
-                        if let candidate = epley1RM(weightKg: stepW, reps: r) {
-                            best1RM = max(best1RM ?? 0, candidate)
-                        }
-                    }
-                }
-
-                entries.append(UnpackedEntry(
-                    rawName: name,
-                    normalizedName: WorkoutNoteParser.normalizeName(name),
-                    exerciseIndex: index,
-                    setsCount: steps.count,
-                    isDurationBased: false,
-                    maxWeightKg: maxW,
-                    estimated1RM: best1RM,
-                    totalVolumeKg: totalVol,
-                    totalReps: totalReps,
-                    bestSingleSetReps: bestSingleReps,
-                    maxDurationSeconds: 0
-                ))
-
-            case .emom:
-                // Mantiene rigorosamente separati Set (ex.sets) e Round (ex.effectiveEmomRounds)
-                let effectiveSets = max(1, ex.sets) * ex.effectiveEmomRounds
-                let subs = ex.subExercises ?? []
-                if subs.isEmpty {
-                    let name = sanitizedName(ex.name, fallbackIndex: index)
-                    let weight = positiveWeight(ex.weightKg)
-                    let totalReps = max(0, ex.reps) * effectiveSets
-                    entries.append(UnpackedEntry(
-                        rawName: name,
-                        normalizedName: WorkoutNoteParser.normalizeName(name),
-                        exerciseIndex: index,
-                        setsCount: effectiveSets,
-                        isDurationBased: false,
-                        maxWeightKg: weight,
-                        estimated1RM: epley1RM(weightKg: weight, reps: max(0, ex.reps)),
-                        totalVolumeKg: weight.map { $0 * Double(totalReps) } ?? 0,
-                        totalReps: totalReps,
-                        bestSingleSetReps: max(0, ex.reps),
-                        maxDurationSeconds: ex.effectiveEmomRoundDuration
-                    ))
-                } else {
-                    for sub in subs {
-                        let subName = sanitizedName(sub.name, fallbackIndex: index)
-                        let subW = positiveWeight(sub.weightKg ?? ex.weightKg)
-                        if sub.type.isDurationBased {
-                            entries.append(UnpackedEntry(
-                                rawName: subName,
-                                normalizedName: WorkoutNoteParser.normalizeName(subName),
-                                exerciseIndex: index,
-                                setsCount: effectiveSets,
-                                isDurationBased: true,
-                                maxWeightKg: subW,
-                                estimated1RM: nil,
-                                totalVolumeKg: 0,
-                                totalReps: 0,
-                                bestSingleSetReps: 0,
-                                maxDurationSeconds: max(0, sub.durationSeconds)
-                            ))
-                        } else {
-                            let r = max(0, sub.reps)
-                            let totalReps = r * effectiveSets
-                            entries.append(UnpackedEntry(
-                                rawName: subName,
-                                normalizedName: WorkoutNoteParser.normalizeName(subName),
-                                exerciseIndex: index,
-                                setsCount: effectiveSets,
-                                isDurationBased: false,
-                                maxWeightKg: subW,
-                                estimated1RM: epley1RM(weightKg: subW, reps: r),
-                                totalVolumeKg: subW.map { $0 * Double(totalReps) } ?? 0,
-                                totalReps: totalReps,
-                                bestSingleSetReps: r,
-                                maxDurationSeconds: 0
-                            ))
-                        }
-                    }
-                }
-
-            case .superset, .circuit:
-                let effectiveSets = max(1, ex.sets)
-                let subs = ex.subExercises ?? []
-                if subs.isEmpty {
-                    let name = sanitizedName(ex.name, fallbackIndex: index)
-                    entries.append(UnpackedEntry(
-                        rawName: name,
-                        normalizedName: WorkoutNoteParser.normalizeName(name),
-                        exerciseIndex: index,
-                        setsCount: effectiveSets,
-                        isDurationBased: false,
-                        maxWeightKg: positiveWeight(ex.weightKg),
-                        estimated1RM: nil,
-                        totalVolumeKg: 0,
-                        totalReps: 0,
-                        bestSingleSetReps: 0,
-                        maxDurationSeconds: 0
-                    ))
-                } else {
-                    for sub in subs {
-                        let subName = sanitizedName(sub.name, fallbackIndex: index)
-                        let subW = positiveWeight(sub.weightKg ?? ex.weightKg)
-                        if sub.type.isDurationBased {
-                            entries.append(UnpackedEntry(
-                                rawName: subName,
-                                normalizedName: WorkoutNoteParser.normalizeName(subName),
-                                exerciseIndex: index,
-                                setsCount: effectiveSets,
-                                isDurationBased: true,
-                                maxWeightKg: subW,
-                                estimated1RM: nil,
-                                totalVolumeKg: 0,
-                                totalReps: 0,
-                                bestSingleSetReps: 0,
-                                maxDurationSeconds: max(0, sub.durationSeconds)
-                            ))
-                        } else {
-                            let r = max(0, sub.reps)
-                            let totalReps = r * effectiveSets
-                            entries.append(UnpackedEntry(
-                                rawName: subName,
-                                normalizedName: WorkoutNoteParser.normalizeName(subName),
-                                exerciseIndex: index,
-                                setsCount: effectiveSets,
-                                isDurationBased: false,
-                                maxWeightKg: subW,
-                                estimated1RM: epley1RM(weightKg: subW, reps: r),
-                                totalVolumeKg: subW.map { $0 * Double(totalReps) } ?? 0,
-                                totalReps: totalReps,
-                                bestSingleSetReps: r,
-                                maxDurationSeconds: 0
-                            ))
-                        }
-                    }
-                }
-            }
-        }
-
-        return entries
-    }
-
-    static func estimateSetsAndVolume(for exercises: [Exercise]) -> (sets: Int, volumeKg: Double) {
-        let entries = unpack(exercises: exercises)
-        let totalSets = entries.reduce(0) { $0 + $1.setsCount }
-        let totalVolume = entries.reduce(0.0) { $0 + $1.totalVolumeKg }
-        return (totalSets, totalVolume)
-    }
-
-    // MARK: - Classificazione Gruppo Muscolare
-
-    static func classifyMuscleGroup(exerciseName: String, isDurationBased: Bool) -> MuscleGroup {
-        let norm = WorkoutNoteParser.normalizeName(exerciseName)
-
-        let rules: [(MuscleGroup, [String])] = [
-            (.petto, ["panca", "bench", "chest", "pettor", "croci", "fly", "pushup", "push up", "piegament", "dip"]),
-            (.schiena, ["trazion", "pullup", "pull up", "chinup", "chin up", "lat machine", "lat pulldown", "remator", "row", "stacc", "deadlift", "pulley", "dorso", "back", "hyperextension"]),
-            (.gambe, ["squat", "affond", "lunge", "leg press", "pressa", "leg extension", "leg curl", "polpacc", "calf", "hip thrust", "glute", "bulgar", "rdl", "romanian", "step up"]),
-            (.spalle, ["military", "lento", "shoulder", "spall", "alzate", "lateral raise", "deltoid", "arnold", "face pull", "ohp", "overhead press", "handstand", "pike"]),
-            (.bicipiti, ["curl", "bicipit", "bicep", "hammer"]),
-            (.tricipiti, ["tricipit", "tricep", "french press", "pushdown", "push down", "skull", "estension"]),
-            (.core, ["plank", "crunch", "addom", "abs", "hollow", "situp", "sit up", "russian", "leg raise", "core", "v-up", "v up", "ab wheel", "dead bug"]),
-            (.cardioFullBody, ["corsa", "run", "sprint", "bike", "cyclette", "vogatore", "corda", "jump", "burpee", "cardio", "tapis", "ellittic", "camminat", "mountain climber", "thruster", "kettlebell swing", "swing"])
-        ]
-
-        for (group, keywords) in rules {
-            if keywords.contains(where: { norm.contains($0) }) {
-                return group
-            }
-        }
-
-        return isDurationBased ? .cardioFullBody : .cardioFullBody
-    }
 
     // MARK: - Trend Esercizi (`Swift Charts`)
 
@@ -331,17 +39,17 @@ enum PeriodicReportEngine {
                 if let existing = acc.pointsByRunId[run.id] {
                     let mergedMaxW: Double?
                     switch (existing.maxWeightKg, entry.maxWeightKg) {
-                    case let (a?, b?): mergedMaxW = max(a, b)
-                    case let (a?, nil): mergedMaxW = a
-                    case let (nil, b?): mergedMaxW = b
+                    case (let a?, let b?): mergedMaxW = max(a, b)
+                    case (let a?, nil): mergedMaxW = a
+                    case (nil, let b?): mergedMaxW = b
                     case (nil, nil): mergedMaxW = nil
                     }
 
                     let merged1RM: Double?
                     switch (existing.estimated1RM, entry.estimated1RM) {
-                    case let (a?, b?): merged1RM = max(a, b)
-                    case let (a?, nil): merged1RM = a
-                    case let (nil, b?): merged1RM = b
+                    case (let a?, let b?): merged1RM = max(a, b)
+                    case (let a?, nil): merged1RM = a
+                    case (nil, let b?): merged1RM = b
                     case (nil, nil): merged1RM = nil
                     }
 
@@ -447,7 +155,8 @@ enum PeriodicReportEngine {
             let startOfYear = cal.date(from: DateComponents(year: year, month: 1, day: 1)) ?? referenceDate
             currentStart = startOfYear
             if let prevStart = cal.date(byAdding: .year, value: -1, to: startOfYear),
-               let prevEnd = cal.date(byAdding: .year, value: -1, to: endOfToday) {
+                let prevEnd = cal.date(byAdding: .year, value: -1, to: endOfToday)
+            {
                 previousRange = (prevStart, prevEnd)
             } else {
                 previousRange = nil
@@ -485,7 +194,7 @@ enum PeriodicReportEngine {
 
         var totalSets = 0
         var totalVolume: Double = 0
-        var weekdayCounts = Array(repeating: 0, count: 7) // 0=Lun ... 6=Dom
+        var weekdayCounts = Array(repeating: 0, count: 7)  // 0=Lun ... 6=Dom
         var muscleSets: [MuscleGroup: Int] = [:]
         var exerciseAgg: [String: (name: String, sessions: Set<String>, totalSets: Int, bestWeight: Double?)] = [:]
         var activeDayKeys = Set<String>()
@@ -494,7 +203,7 @@ enum PeriodicReportEngine {
             let dayKey = SupabaseDateParser.localDayKey(from: item.date, calendar: cal)
             activeDayKeys.insert(dayKey)
 
-            let weekdayIndex = (cal.component(.weekday, from: item.date) + 5) % 7 // Lun=0 ... Dom=6
+            let weekdayIndex = (cal.component(.weekday, from: item.date) + 5) % 7  // Lun=0 ... Dom=6
             if weekdayCounts.indices.contains(weekdayIndex) {
                 weekdayCounts[weekdayIndex] += 1
             }
@@ -557,7 +266,8 @@ enum PeriodicReportEngine {
 
         // Distribuzione gruppi muscolari
         let totalMuscleSets = max(1, muscleSets.values.reduce(0, +))
-        let muscleStats = muscleSets
+        let muscleStats =
+            muscleSets
             .map { group, sets in
                 MuscleGroupStat(
                     id: group,
@@ -568,7 +278,8 @@ enum PeriodicReportEngine {
             .sorted { $0.sets > $1.sets }
 
         // Top 5 esercizi
-        let topExercises = exerciseAgg
+        let topExercises =
+            exerciseAgg
             .map { key, val in
                 TopExerciseStat(
                     id: key,
@@ -606,10 +317,12 @@ enum PeriodicReportEngine {
         } else {
             if let bestWeekday = weekdayStats.max(by: { $0.count < $1.count }), bestWeekday.count > 0 {
                 let fullDayName = fullItalianWeekday(bestWeekday.id)
-                insights.append("Il tuo giorno preferito è \(fullDayName) (\(bestWeekday.count) \(bestWeekday.count == 1 ? "sessione" : "sessioni")).")
+                insights.append(
+                    "Il tuo giorno preferito è \(fullDayName) (\(bestWeekday.count) \(bestWeekday.count == 1 ? "sessione" : "sessioni")).")
             }
             if let topMuscle = muscleStats.first {
-                insights.append("Focus principale: \(topMuscle.id.displayName) (\(Int(topMuscle.sharePercent.rounded()))% delle serie totali).")
+                insights.append(
+                    "Focus principale: \(topMuscle.id.displayName) (\(Int(topMuscle.sharePercent.rounded()))% delle serie totali).")
             }
             if let volDelta = volumeDeltaPercent, totalVolume > 0 {
                 let sign = volDelta >= 0 ? "+" : ""
@@ -618,7 +331,9 @@ enum PeriodicReportEngine {
                 insights.append("Durata media per allenamento: \(formatDurationCompact(averageDuration)).")
             }
             if !personalRecords.isEmpty {
-                insights.append("Hai stabilito \(personalRecords.count) \(personalRecords.count == 1 ? "record personale" : "record personali") nel periodo!")
+                insights.append(
+                    "Hai stabilito \(personalRecords.count) \(personalRecords.count == 1 ? "record personale" : "record personali") nel periodo!"
+                )
             }
         }
 
@@ -630,7 +345,7 @@ enum PeriodicReportEngine {
             "• Serie totali: \(totalSets)",
             "• Volume stimato: \(formatVolumeKg(totalVolume))",
             "• Giorni attivi: \(activeDayKeys.count) (streak max: \(bestStreak)g)",
-            personalRecords.isEmpty ? nil : "• Record nel periodo: \(personalRecords.count)"
+            personalRecords.isEmpty ? nil : "• Record nel periodo: \(personalRecords.count)",
         ].compactMap { $0 }
 
         return PeriodicReportData(
@@ -659,11 +374,8 @@ enum PeriodicReportEngine {
     // MARK: - Helper Interni
 
     static func formatVolumeKg(_ volume: Double) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "it_IT")
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 0
-        let formatted = formatter.string(from: NSNumber(value: volume.rounded())) ?? "\(Int(volume.rounded()))"
+        guard volume.isFinite else { return "—" }
+        let formatted = volume.formatted(.number.locale(Locale(identifier: "it_IT")).precision(.fractionLength(0)))
         return "\(formatted) kg"
     }
 
@@ -758,7 +470,9 @@ enum PeriodicReportEngine {
 
     private static func percentChange(current: Double, previous: Double) -> Double? {
         guard previous > 0 else { return nil }
-        return ((current - previous) / previous) * 100.0
+        let change = ((current - previous) / previous) * 100.0
+        guard change.isFinite, abs(change) < Double(Int.max) else { return nil }
+        return change
     }
 
     private static func computeBestStreak(activeDayKeys: Set<String>, calendar: Calendar) -> Int {
@@ -787,25 +501,25 @@ enum PeriodicReportEngine {
         return best
     }
 
-    private static func epley1RM(weightKg: Double?, reps: Int) -> Double? {
+    static func epley1RM(weightKg: Double?, reps: Int) -> Double? {
         guard let w = weightKg, w.isFinite, w > 0, reps > 0 else { return nil }
         if reps == 1 { return w }
         return w * (1.0 + Double(reps) / 30.0)
     }
 
-    private static func positiveWeight(_ weight: Double?) -> Double? {
+    static func positiveWeight(_ weight: Double?) -> Double? {
         guard let w = weight, w.isFinite, w > 0 else { return nil }
         return w
     }
 
-    private static func validPositiveRecords(_ records: [Double?]?) -> [Double] {
+    static func validPositiveRecords(_ records: [Double?]?) -> [Double] {
         (records ?? []).compactMap { val in
-            guard let v = val, v.isFinite, v > 0 else { return nil }
+            guard let v = val, WorkoutLimits.validRecord(v) else { return nil }
             return v
         }
     }
 
-    private static func sanitizedName(_ raw: String, fallbackIndex: Int) -> String {
+    static func sanitizedName(_ raw: String, fallbackIndex: Int) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Esercizio \(fallbackIndex + 1)" : trimmed
     }

@@ -1,5 +1,5 @@
-import SwiftUI
 import Charts
+import SwiftUI
 
 struct PeriodicReportSheet: View {
     @Environment(HistoryStore.self) private var historyStore
@@ -7,8 +7,11 @@ struct PeriodicReportSheet: View {
 
     @State private var selectedPeriod: ReportPeriod = .days30
 
-    private var report: PeriodicReportData {
-        historyStore.generateReport(period: selectedPeriod)
+    @State private var report: PeriodicReportData?
+
+    private struct ReportKey: Hashable {
+        var period: ReportPeriod
+        var revision: UInt
     }
 
     var body: some View {
@@ -17,7 +20,6 @@ struct PeriodicReportSheet: View {
                 AppTheme.background.ignoresSafeArea()
 
                 ScrollView {
-                    let currentReport = report
                     VStack(alignment: .leading, spacing: 18) {
                         Picker("Periodo", selection: $selectedPeriod) {
                             ForEach(ReportPeriod.allCases) { period in
@@ -26,34 +28,47 @@ struct PeriodicReportSheet: View {
                         }
                         .pickerStyle(.segmented)
 
-                        HStack {
-                            Label(currentReport.dateRangeLabel, systemImage: "calendar")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(AppTheme.subtleText)
-                            Spacer()
+                        if let currentReport = report {
+                            HStack {
+                                Label(currentReport.dateRangeLabel, systemImage: "calendar")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.subtleText)
+                                Spacer()
+                            }
+
+                            kpiGrid(report: currentReport)
+
+                            weekdayChartCard(report: currentReport)
+
+                            if !currentReport.muscleBreakdown.isEmpty {
+                                muscleBreakdownCard(report: currentReport)
+                            }
+
+                            if !currentReport.personalRecords.isEmpty {
+                                personalRecordsCard(report: currentReport)
+                            }
+
+                            if !currentReport.topExercises.isEmpty {
+                                topExercisesCard(report: currentReport)
+                            }
+
+                            insightsCard(report: currentReport)
+                        } else {
+                            ProgressView("Elaborazione del report…").padding(.top, 40)
                         }
-
-                        kpiGrid(report: currentReport)
-
-                        weekdayChartCard(report: currentReport)
-
-                        if !currentReport.muscleBreakdown.isEmpty {
-                            muscleBreakdownCard(report: currentReport)
-                        }
-
-                        if !currentReport.personalRecords.isEmpty {
-                            personalRecordsCard(report: currentReport)
-                        }
-
-                        if !currentReport.topExercises.isEmpty {
-                            topExercisesCard(report: currentReport)
-                        }
-
-                        insightsCard(report: currentReport)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                 }
+            }
+            .task(id: ReportKey(period: selectedPeriod, revision: historyStore.revision)) {
+                let snapshot = historyStore.runs
+                let period = selectedPeriod
+                report = nil
+                let result = await Task.detached(priority: .userInitiated) {
+                    PeriodicReportEngine.generateReport(from: snapshot, period: period)
+                }.value
+                if !Task.isCancelled { report = result }
             }
             .navigationTitle("Report Periodico")
             .navigationBarTitleDisplayMode(.inline)
@@ -62,10 +77,12 @@ struct PeriodicReportSheet: View {
                     Button("Chiudi") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    ShareLink(item: report.shareableSummary) {
-                        Image(systemName: "square.and.arrow.up")
+                    if let report {
+                        ShareLink(item: report.shareableSummary) {
+                            Label("Condividi report", systemImage: "square.and.arrow.up")
+                        }
+                        .tint(AppTheme.accent)
                     }
-                    .tint(AppTheme.accent)
                 }
             }
         }

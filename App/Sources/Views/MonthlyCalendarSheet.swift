@@ -31,9 +31,10 @@ struct MonthlyCalendarSheet: View {
                                 Image(systemName: "chevron.left")
                                     .font(.headline)
                                     .foregroundStyle(.white)
-                                    .frame(width: 40, height: 40)
+                                    .frame(width: 44, height: 44)
                                     .background(AppTheme.secondarySurface, in: Circle())
                             }
+                            .accessibilityLabel("Mese precedente")
                             Spacer()
                             Text(monthTitle)
                                 .font(.title3.weight(.bold))
@@ -45,15 +46,16 @@ struct MonthlyCalendarSheet: View {
                                 Image(systemName: "chevron.right")
                                     .font(.headline)
                                     .foregroundStyle(.white)
-                                    .frame(width: 40, height: 40)
+                                    .frame(width: 44, height: 44)
                                     .background(AppTheme.secondarySurface, in: Circle())
                             }
+                            .accessibilityLabel("Mese successivo")
                         }
 
                         // Griglia Giorni
                         VStack(spacing: 12) {
                             let weekdays = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 10) {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 10) {
                                 ForEach(weekdays, id: \.self) { label in
                                     Text(label)
                                         .font(.caption2.weight(.bold))
@@ -71,12 +73,17 @@ struct MonthlyCalendarSheet: View {
                                             selectedDayKey = isSelected ? nil : key
                                         } label: {
                                             Text("\(calendar.component(.day, from: date))")
-                                                .font(.subheadline.monospacedDigit().weight(isDone || isToday || isSelected ? .bold : .regular))
+                                                .font(
+                                                    .subheadline.monospacedDigit().weight(
+                                                        isDone || isToday || isSelected ? .bold : .regular)
+                                                )
                                                 .foregroundStyle(isDone ? .black : (isToday ? AppTheme.accent : .white))
                                                 .frame(width: 36, height: 36)
                                                 .background(
                                                     Circle()
-                                                        .fill(isDone ? AppTheme.accent : (isSelected ? AppTheme.secondarySurface : Color.clear))
+                                                        .fill(
+                                                            isDone
+                                                                ? AppTheme.accent : (isSelected ? AppTheme.secondarySurface : Color.clear))
                                                 )
                                                 .overlay(
                                                     Circle()
@@ -85,8 +92,13 @@ struct MonthlyCalendarSheet: View {
                                                             lineWidth: isSelected ? 2 : 1.5
                                                         )
                                                 )
+                                                .frame(maxWidth: .infinity, minHeight: 44)
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
+                                        .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
+                                        .accessibilityValue(isDone ? "Allenamento completato" : "Nessun allenamento")
+                                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                                     } else {
                                         Color.clear.frame(width: 36, height: 36)
                                     }
@@ -221,7 +233,8 @@ struct MonthlyCalendarSheet: View {
 
     private var monthCells: [Date?] {
         guard let monthInterval = calendar.dateInterval(of: .month, for: displayedMonth),
-              let daysRange = calendar.range(of: .day, in: .month, for: displayedMonth) else {
+            let daysRange = calendar.range(of: .day, in: .month, for: displayedMonth)
+        else {
             return []
         }
         let firstWeekday = calendar.component(.weekday, from: monthInterval.start)

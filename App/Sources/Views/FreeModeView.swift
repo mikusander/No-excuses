@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Free Mode (equivalente nativo iOS di `RepCounterPage.tsx`):
+/// Modalità libera (equivalente nativo iOS di `RepCounterPage.tsx`):
 /// contatore ripetizioni libero (manuale, Fotocamera AI o Sensore Movimento) + timer recupero rapido.
 /// Nessun pulsante `-15s`/`+15s` né `-`/`+` di modifica parametri: i valori si impostano da tastiera o preset.
 struct FreeModeView: View {
@@ -35,7 +35,7 @@ struct FreeModeView: View {
                     .padding(.vertical, 12)
                 }
             }
-            .navigationTitle("Free Mode")
+            .navigationTitle("Modalità libera")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -159,7 +159,8 @@ struct FreeModeView: View {
     // MARK: - Timer Recupero Rapido
 
     private var restTimerCard: some View {
-        let ratio = restTotalSeconds > 0
+        let ratio =
+            restTotalSeconds > 0
             ? min(1.0, max(0.0, Double(restRemainingSeconds) / Double(restTotalSeconds)))
             : 0
 

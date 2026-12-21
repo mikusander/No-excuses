@@ -111,6 +111,8 @@ struct WorkoutEditorView: View {
                             } label: {
                                 Image(systemName: "folder.badge.plus")
                                     .foregroundStyle(AppTheme.accent)
+                                    .frame(width: 44, height: 44)
+                                    .accessibilityLabel("Nuova cartella")
                             }
                             .buttonStyle(.plain)
                         }
@@ -153,12 +155,16 @@ struct WorkoutEditorView: View {
                                         } label: {
                                             HStack(spacing: 6) {
                                                 Image(systemName: exercise.transitionRestSeconds > 0 ? "clock.fill" : "plus.circle")
-                                                    .foregroundStyle(exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText)
-                                                Text(exercise.transitionRestSeconds > 0
-                                                     ? "Pausa dopo: \(formatDuration(exercise.transitionRestSeconds))"
-                                                     : "Aggiungi pausa tra esercizi")
-                                                    .font(.caption.monospacedDigit().weight(.semibold))
-                                                    .foregroundStyle(exercise.transitionRestSeconds > 0 ? AppTheme.accentLight : AppTheme.subtleText)
+                                                    .foregroundStyle(
+                                                        exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText)
+                                                Text(
+                                                    exercise.transitionRestSeconds > 0
+                                                        ? "Pausa dopo: \(formatDuration(exercise.transitionRestSeconds))"
+                                                        : "Aggiungi pausa tra esercizi"
+                                                )
+                                                .font(.caption.monospacedDigit().weight(.semibold))
+                                                .foregroundStyle(
+                                                    exercise.transitionRestSeconds > 0 ? AppTheme.accentLight : AppTheme.subtleText)
                                                 Spacer()
                                                 Image(systemName: "chevron.right")
                                                     .font(.caption2.weight(.bold))
@@ -336,7 +342,8 @@ struct WorkoutEditorView: View {
             .sheet(isPresented: $isSmartImportPresented) {
                 SmartImportSheet(hasExistingExercises: !exercises.isEmpty) { suggestedTitle, imported, replace in
                     if workoutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                       let title = suggestedTitle, !title.isEmpty {
+                        let title = suggestedTitle, !title.isEmpty
+                    {
                         workoutName = title
                     }
                     if replace {
@@ -351,10 +358,12 @@ struct WorkoutEditorView: View {
                     persistDraftIfNeeded()
                 }
             }
-            .sheet(isPresented: Binding(
-                get: { editingExerciseIndex != nil },
-                set: { if !$0 { editingExerciseIndex = nil } }
-            )) {
+            .sheet(
+                isPresented: Binding(
+                    get: { editingExerciseIndex != nil },
+                    set: { if !$0 { editingExerciseIndex = nil } }
+                )
+            ) {
                 if let idx = editingExerciseIndex, exercises.indices.contains(idx) {
                     ExerciseEditorSheet(
                         exercise: exercises[idx],
@@ -369,13 +378,16 @@ struct WorkoutEditorView: View {
                     }
                 }
             }
-            .sheet(isPresented: Binding(
-                get: { transitionRestEditingIndex != nil },
-                set: { if !$0 { transitionRestEditingIndex = nil } }
-            )) {
+            .sheet(
+                isPresented: Binding(
+                    get: { transitionRestEditingIndex != nil },
+                    set: { if !$0 { transitionRestEditingIndex = nil } }
+                )
+            ) {
                 if let idx = transitionRestEditingIndex,
-                   exercises.indices.contains(idx),
-                   exercises.indices.contains(idx + 1) {
+                    exercises.indices.contains(idx),
+                    exercises.indices.contains(idx + 1)
+                {
                     TransitionRestSheet(
                         fromExerciseName: exercises[idx].name,
                         toExerciseName: exercises[idx + 1].name,
@@ -408,8 +420,7 @@ struct WorkoutEditorView: View {
                 titleVisibility: .visible
             ) {
                 Button("Salva bozza ed esci") {
-                    persistDraftIfNeeded()
-                    dismiss()
+                    if persistDraftIfNeeded() { dismiss() }
                 }
                 Button("Scarta bozza", role: .destructive) {
                     WorkoutDraftStore.clear(userId: userId)
@@ -418,6 +429,8 @@ struct WorkoutEditorView: View {
                 Button("Continua a modificare", role: .cancel) {}
             }
         }
+        .interactiveDismissDisabled(isSaving)
+        .disabled(isSaving)
         .onAppear {
             if let existingScheda, selectedFolderId == nil {
                 selectedFolderId = FolderRepository.folderForScheda(
@@ -510,15 +523,20 @@ struct WorkoutEditorView: View {
         persistDraftIfNeeded()
     }
 
-    private func persistDraftIfNeeded() {
-        guard isCreateMode else { return }
+    @discardableResult
+    private func persistDraftIfNeeded() -> Bool {
+        guard isCreateMode else { return true }
         let draft = WorkoutDraft(
             workoutName: workoutName,
             selectedFolderId: selectedFolderId,
             exercises: exercises,
             savedAt: Date()
         )
-        WorkoutDraftStore.save(draft, userId: userId)
+        guard WorkoutDraftStore.save(draft, userId: userId) else {
+            validationError = "Bozza non salvata. Controlla lo spazio disponibile e riprova."
+            return false
+        }
+        return true
     }
 
     private func validate() -> String? {
@@ -562,6 +580,7 @@ struct WorkoutEditorView: View {
     }
 
     private func saveScheda() async {
+        guard !isSaving else { return }
         if let err = validate() {
             validationError = err
             Haptics.error()
@@ -572,32 +591,37 @@ struct WorkoutEditorView: View {
         isSaving = true
         defer { isSaving = false }
 
-        if var existing = existingScheda {
-            existing.nome = workoutName.trimmingCharacters(in: .whitespacesAndNewlines)
-            existing.exercises = exercises
-            let result = await schedeStore.saveEditedScheda(
-                existing,
-                folderId: selectedFolderId,
-                userId: userId,
-                syncManager: syncManager
-            )
-            syncManager.refreshCounts(userId: userId)
-            homeStore.updateRecommendations(schede: schedeStore.schede, folderState: schedeStore.folderState)
-            onSaved?(result.scheda, result.syncedOnline)
-            dismiss()
-        } else {
-            let result = await schedeStore.createScheda(
-                name: workoutName,
-                exercises: exercises,
-                folderId: selectedFolderId,
-                userId: userId,
-                syncManager: syncManager
-            )
-            WorkoutDraftStore.clear(userId: userId)
-            syncManager.refreshCounts(userId: userId)
-            homeStore.updateRecommendations(schede: schedeStore.schede, folderState: schedeStore.folderState)
-            onSaved?(result.scheda, result.syncedOnline)
-            dismiss()
+        do {
+            if var existing = existingScheda {
+                existing.nome = workoutName.trimmingCharacters(in: .whitespacesAndNewlines)
+                existing.exercises = exercises
+                let result = try await schedeStore.saveEditedScheda(
+                    existing,
+                    folderId: selectedFolderId,
+                    userId: userId,
+                    syncManager: syncManager
+                )
+                syncManager.refreshCounts(userId: userId)
+                homeStore.updateRecommendations(schede: schedeStore.schede, folderState: schedeStore.folderState)
+                onSaved?(result.scheda, result.syncedOnline)
+                dismiss()
+            } else {
+                let result = try await schedeStore.createScheda(
+                    name: workoutName,
+                    exercises: exercises,
+                    folderId: selectedFolderId,
+                    userId: userId,
+                    syncManager: syncManager
+                )
+                WorkoutDraftStore.clear(userId: userId)
+                syncManager.refreshCounts(userId: userId)
+                homeStore.updateRecommendations(schede: schedeStore.schede, folderState: schedeStore.folderState)
+                onSaved?(result.scheda, result.syncedOnline)
+                dismiss()
+            }
+        } catch {
+            validationError = error.localizedDescription
+            Haptics.error()
         }
     }
 }

@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import Supabase
 import WidgetKit
 
 @MainActor
@@ -12,114 +11,28 @@ final class HomeStore {
     var recommendedScheda: Scheda?
     var recommendedReason: String = "Pronto per iniziare"
     var activeCheckpoint: ActiveWorkoutCheckpointMeta?
-    var isLoading: Bool = false
-    var errorMessage: String?
+    private static var currentAccount: String?
+    private var owner: String?
 
-    private struct DbWorkoutRunRow: Decodable {
-        struct SchedaRef: Decodable {
-            let idScheda: Int?
-            let nome: String?
-
-            enum CodingKeys: String, CodingKey {
-                case idScheda = "id_scheda"
-                case nome
-            }
-        }
-
-        struct NoteRef: Decodable {
-            let testo: String?
-        }
-
-        let idWorkout: Int
-        let idScheda: Int?
-        let workoutNameSnapshot: String?
-        let dataEsecuzione: String
-        let durataTotaleSecondi: Int?
-        let schede: WorkoutSchemaAdapter.SingleOrArray<SchedaRef>?
-        let noteWorkout: [NoteRef]?
-
-        enum CodingKeys: String, CodingKey {
-            case idWorkout = "id_workout"
-            case idScheda = "id_scheda"
-            case workoutNameSnapshot = "workout_name_snapshot"
-            case dataEsecuzione = "data_esecuzione"
-            case durataTotaleSecondi = "durata_totale_secondi"
-            case schede
-            case noteWorkout = "note_workout"
-        }
+    static func changeAccount(to userId: String?) {
+        currentAccount = userId
+        AppGroupStore.delete(fileName: SharedWidgetSnapshot.fileName)
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
-    private func runsCacheFileName(userId: String) -> String {
-        "workout_runs_summary_\(userId).json"
-    }
-
-    private func checkpointFileName(userId: String) -> String {
-        "active_checkpoint_meta_\(userId).json"
-    }
-
-    func loadDashboard(userId: String, schede: [Scheda], folderState: FolderLocalState) async {
-        // Mostra subito cache locale se presente
-        let cachedRuns = AppGroupStore.load([WorkoutRunSummary].self, fileName: runsCacheFileName(userId: userId)) ?? []
-        if !cachedRuns.isEmpty {
-            applyRuns(cachedRuns, schede: schede, folderState: folderState)
+    func updateDashboard(userId: String, history: [WorkoutRunDetail], schede: [Scheda], folderState: FolderLocalState) {
+        owner = userId
+        activeCheckpoint = WorkoutCheckpointStore.loadMeta(userId: userId)
+        // Mantiene la regola dei 15 secondi della Home, includendo le sessioni offline.
+        let summaries = history.compactMap { run -> WorkoutRunSummary? in
+            if let duration = run.durataTotaleSecondi, duration < 15 { return nil }
+            return WorkoutRunSummary(
+                id: run.id, idWorkout: run.idWorkout, idScheda: run.idScheda,
+                workoutNameSnapshot: run.workoutNameSnapshot, dataEsecuzione: run.dataEsecuzione,
+                durataTotaleSecondi: run.durataTotaleSecondi, schedaNome: run.schedaNome, notesCount: run.notes.count
+            )
         }
-        activeCheckpoint = AppGroupStore.load(ActiveWorkoutCheckpointMeta.self, fileName: checkpointFileName(userId: userId))
-
-        guard let client = SupabaseManager.shared.client else {
-            resolveRecommendedScheda(runs: recentRuns, schede: schede, folderState: folderState)
-            pushWidgetSnapshot()
-            return
-        }
-
-        isLoading = true
-        defer { isLoading = false }
-
-        do {
-            let query = """
-                id_workout,
-                id_scheda,
-                workout_name_snapshot,
-                data_esecuzione,
-                durata_totale_secondi,
-                schede ( id_scheda, nome ),
-                note_workout ( testo )
-                """
-
-            let rows: [DbWorkoutRunRow] = try await client
-                .from("workout_run")
-                .select(query)
-                .eq("id_utente", value: userId)
-                .order("data_esecuzione", ascending: false)
-                .limit(250)
-                .execute()
-                .value
-
-            let summaries = rows.map { row in
-                WorkoutRunSummary(
-                    idWorkout: row.idWorkout,
-                    idScheda: row.idScheda,
-                    workoutNameSnapshot: row.workoutNameSnapshot,
-                    dataEsecuzione: row.dataEsecuzione,
-                    durataTotaleSecondi: row.durataTotaleSecondi,
-                    schedaNome: row.schede?.value?.nome,
-                    notesCount: row.noteWorkout?.count ?? 0
-                )
-            }
-
-            // Filtra sessioni valide (durata >= 15s), coerente con HomePage.tsx
-            let validRuns = summaries.filter { run in
-                guard let duration = run.durataTotaleSecondi else { return true }
-                return duration >= 15
-            }
-
-            AppGroupStore.save(validRuns, fileName: runsCacheFileName(userId: userId))
-            applyRuns(validRuns, schede: schede, folderState: folderState)
-            errorMessage = nil
-        } catch {
-            // Fallback silenzioso sui dati in cache
-            resolveRecommendedScheda(runs: cachedRuns, schede: schede, folderState: folderState)
-            pushWidgetSnapshot()
-        }
+        applyRuns(summaries, schede: schede, folderState: folderState)
     }
 
     func updateRecommendations(schede: [Scheda], folderState: FolderLocalState) {
@@ -149,9 +62,10 @@ final class HomeStore {
     private func applyRuns(_ runs: [WorkoutRunSummary], schede: [Scheda], folderState: FolderLocalState) {
         self.recentRuns = runs
         let calendar = Self.italianCalendar
-        let dateKeys = Set(runs.compactMap { $0.executionDate }.map {
-            SupabaseDateParser.localDayKey(from: $0, calendar: calendar)
-        })
+        let dateKeys = Set(
+            runs.compactMap { $0.executionDate }.map {
+                SupabaseDateParser.localDayKey(from: $0, calendar: calendar)
+            })
         self.activeDateKeys = dateKeys
         self.streakDays = calculateStreak(activeDates: dateKeys, calendar: calendar)
         resolveRecommendedScheda(runs: runs, schede: schede, folderState: folderState)
@@ -193,17 +107,20 @@ final class HomeStore {
         }
 
         if let lastRun = runs.first(where: { $0.idScheda != nil }),
-           let lastSchedaId = lastRun.idScheda {
+            let lastSchedaId = lastRun.idScheda
+        {
             if let folderId = FolderRepository.folderForScheda(schedaId: lastSchedaId, state: folderState),
-               let nextScheda = FolderRepository.nextSchedaInFolder(
-                   folderId: folderId,
-                   after: lastSchedaId,
-                   schede: schede,
-                   state: folderState
-               ) {
+                let nextScheda = FolderRepository.nextSchedaInFolder(
+                    folderId: folderId,
+                    after: lastSchedaId,
+                    schede: schede,
+                    state: folderState
+                )
+            {
                 let folderName = folderState.folders.first(where: { $0.id == folderId })?.name ?? "Cartella"
                 recommendedScheda = nextScheda
-                recommendedReason = nextScheda.idScheda == lastSchedaId
+                recommendedReason =
+                    nextScheda.idScheda == lastSchedaId
                     ? "Ultima scheda eseguita"
                     : "Prossima in \"\(folderName)\""
                 return
@@ -221,6 +138,7 @@ final class HomeStore {
     }
 
     private func pushWidgetSnapshot() {
+        guard let owner, owner == Self.currentAccount else { return }
         let weekly = weeklyDaysStatus.map(\.isCompleted)
         let snapshot = SharedWidgetSnapshot(
             streakDays: streakDays,
@@ -229,14 +147,22 @@ final class HomeStore {
             recommendedSchedaName: recommendedScheda?.nome,
             updatedAt: Date()
         )
-        AppGroupStore.save(snapshot, fileName: SharedWidgetSnapshot.fileName)
+        if let old = AppGroupStore.load(SharedWidgetSnapshot.self, fileName: SharedWidgetSnapshot.fileName),
+            old.streakDays == snapshot.streakDays, old.weeklyCompletedDays == snapshot.weeklyCompletedDays,
+            old.recommendedSchedaId == snapshot.recommendedSchedaId,
+            old.recommendedSchedaName == snapshot.recommendedSchedaName,
+            Calendar.current.isDateInToday(old.updatedAt)
+        {
+            return
+        }
+        guard AppGroupStore.save(snapshot, fileName: SharedWidgetSnapshot.fileName) else { return }
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     private static var italianCalendar: Calendar {
         var cal = Calendar(identifier: .gregorian)
         cal.locale = Locale(identifier: "it_IT")
-        cal.firstWeekday = 2 // Lunedì
+        cal.firstWeekday = 2  // Lunedì
         return cal
     }
 }

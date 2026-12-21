@@ -7,6 +7,8 @@ on:
       - ios-native
     paths:
       - 'App/**'
+      - 'Tests/**'
+      - 'Scripts/test-core.sh'
       - 'Shared/**'
       - 'Widgets/**'
       - 'Config/**'
@@ -23,6 +25,9 @@ jobs:
 
       - name: Verify Xcode Version
         run: xcodebuild -version
+
+      - name: Test workout logic
+        run: bash Scripts/test-core.sh
 
       - name: Install XcodeGen
         run: brew install xcodegen

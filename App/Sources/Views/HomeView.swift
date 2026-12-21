@@ -2,8 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     let userId: String
-    let onOpenSchede: () -> Void
-    let onOpenStorico: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @Environment(AuthStore.self) private var authStore
     @Environment(HomeStore.self) private var homeStore
@@ -17,6 +16,7 @@ struct HomeView: View {
     @State private var previewScheda: Scheda?
     @State private var resumedCheckpoint: ActiveWorkoutCheckpoint?
     @State private var isNewSchedaEditorPresented = false
+    @State private var resumeError = false
     @State private var isDiscardAlertPresented = false
 
     var body: some View {
@@ -29,7 +29,7 @@ struct HomeView: View {
                         homeHeader
 
                         if !networkMonitor.isOnline || syncManager.totalPendingCount > 0 {
-                            syncStatusBanner
+                            SyncStatusBanner(userId: userId)
                         }
 
                         // Come nella web app: se c'è una sessione in sospeso, mostra SOLO il banner Riprendi
@@ -73,19 +73,19 @@ struct HomeView: View {
             .sheet(isPresented: $isNewSchedaEditorPresented) {
                 WorkoutEditorView(userId: userId)
             }
-            .fullScreenCover(item: Binding(
-                get: { resumedCheckpoint.map { CheckpointBox(value: $0) } },
-                set: { if $0 == nil { resumedCheckpoint = nil } }
-            )) { box in
+            .fullScreenCover(
+                item: Binding(
+                    get: { resumedCheckpoint.map { CheckpointBox(value: $0) } },
+                    set: { if $0 == nil { resumedCheckpoint = nil } }
+                )
+            ) { box in
                 ActiveWorkoutView(userId: userId, checkpoint: box.value) {
                     resumedCheckpoint = nil
                     Task {
-                        await homeStore.loadDashboard(
-                            userId: userId,
-                            schede: schedeStore.schede,
-                            folderState: schedeStore.folderState
-                        )
                         await historyStore.loadAndSync(userId: userId)
+                        homeStore.updateDashboard(
+                            userId: userId, history: historyStore.runs,
+                            schede: schedeStore.schede, folderState: schedeStore.folderState)
                     }
                 }
                 .environment(schedeStore)
@@ -101,6 +101,11 @@ struct HomeView: View {
                     Haptics.success()
                 }
                 Button("Continua workout", role: .cancel) {}
+            }
+            .alert("Sessione non disponibile", isPresented: $resumeError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Il salvataggio locale non è leggibile.")
             }
             .onAppear {
                 syncManager.refreshCounts(userId: userId)
@@ -205,6 +210,9 @@ struct HomeView: View {
                 Haptics.medium()
                 if let full = WorkoutCheckpointStore.loadCheckpoint(userId: userId) {
                     resumedCheckpoint = full
+                } else {
+                    homeStore.activeCheckpoint = nil
+                    resumeError = true
                 }
             } label: {
                 Label("Riprendi Allenamento", systemImage: "play.fill")
@@ -227,15 +235,9 @@ struct HomeView: View {
     private var quickStartHeroCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                if let folder = homeStore.recommendedScheda.flatMap({ schedeStore.folderName(for: $0.idScheda) }) {
-                    Label("Prossimo in: \(folder)", systemImage: "folder.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(AppTheme.accent)
-                } else {
-                    Label("Avvio Rapido", systemImage: "bolt.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(AppTheme.accent)
-                }
+                Label("Avvio rapido", systemImage: "bolt.fill")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(AppTheme.accent)
                 Spacer()
             }
 
@@ -261,6 +263,11 @@ struct HomeView: View {
                         .padding(.vertical, 4)
                 }
                 .applePrimaryButtonStyle()
+            } else if schedeStore.isLoading || syncManager.isSyncing {
+                ProgressView("Caricamento schede…")
+            } else if let error = schedeStore.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
             } else {
                 Text("Nessuna scheda ancora salvata")
                     .font(.headline)
@@ -338,49 +345,21 @@ struct HomeView: View {
     // MARK: - 5. BentoGrid 2x2 (fedele a BentoGrid.tsx)
 
     private var bentoGridSection: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            bentoTile(
-                icon: "dumbbell.fill",
-                color: AppTheme.accent,
-                kicker: schedeStore.schede.isEmpty ? "Programma" : "\(schedeStore.schede.count) pronte",
-                title: "Scegli Scheda",
-                subtitle: "Allenamento guidato"
-            ) {
-                Haptics.light()
-                onOpenSchede()
-            }
-
-            bentoTile(
-                icon: "bolt.fill",
-                color: .yellow,
-                kicker: "Libero",
-                title: "Free Mode",
-                subtitle: "Contatore & recupero"
-            ) {
+        LazyVGrid(
+            columns: Array(
+                repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.regular),
+                count: typeSize.isAccessibilitySize || schedeStore.schede.isEmpty ? 1 : 2),
+            spacing: AppTheme.Spacing.regular
+        ) {
+            bentoTile(icon: "bolt.fill", color: .yellow, title: "Modalità libera", subtitle: "Contatore e recupero") {
                 Haptics.light()
                 isFreeModePresented = true
             }
-
-            bentoTile(
-                icon: "clock.arrow.trianglehead.counterclockwise.rotate.90",
-                color: .blue,
-                kicker: "Sessioni",
-                title: "Storico",
-                subtitle: "Grafici & report"
-            ) {
-                Haptics.light()
-                onOpenStorico()
-            }
-
-            bentoTile(
-                icon: "plus.circle.fill",
-                color: .green,
-                kicker: "Editor",
-                title: "Nuova Scheda",
-                subtitle: "Manuale o OCR"
-            ) {
-                Haptics.light()
-                isNewSchedaEditorPresented = true
+            if !schedeStore.schede.isEmpty {
+                bentoTile(icon: "plus", color: AppTheme.accent, title: "Nuova scheda", subtitle: "Crea o importa") {
+                    Haptics.light()
+                    isNewSchedaEditorPresented = true
+                }
             }
         }
     }
@@ -388,7 +367,6 @@ struct HomeView: View {
     private func bentoTile(
         icon: String,
         color: Color,
-        kicker: String,
         title: String,
         subtitle: String,
         action: @escaping () -> Void
@@ -408,13 +386,10 @@ struct HomeView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(kicker)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(color)
                     Text(title)
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.white)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(subtitle)
                         .font(.caption2)
                         .foregroundStyle(AppTheme.subtleText)
@@ -422,46 +397,8 @@ struct HomeView: View {
                 }
             }
             .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
             .fitnessCard(cornerRadius: 24)
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Sync Banner
-
-    private var syncStatusBanner: some View {
-        Button {
-            Task {
-                await syncManager.syncAll(
-                    userId: userId,
-                    schedeStore: schedeStore,
-                    homeStore: homeStore,
-                    historyStore: historyStore
-                )
-            }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: networkMonitor.isOnline ? "arrow.triangle.2.circlepath.circle.fill" : "icloud.slash.fill")
-                    .font(.title3)
-                    .foregroundStyle(networkMonitor.isOnline ? AppTheme.accent : .orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(networkMonitor.isOnline ? "Sincronizzazione in sospeso" : "Offline")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text(syncManager.totalPendingCount > 0
-                         ? "\(syncManager.totalPendingCount) in coda · Tocca per inviare"
-                         : "Puoi continuare ad allenarti")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.subtleText)
-                }
-                Spacer()
-                if syncManager.isSyncing {
-                    ProgressView().controlSize(.small).tint(AppTheme.accent)
-                }
-            }
-            .padding(14)
-            .fitnessCard(cornerRadius: 20, borderColor: Color.orange.opacity(0.35))
         }
         .buttonStyle(.plain)
     }
@@ -476,10 +413,7 @@ struct HomeView: View {
     }
 
     private var formattedTodayUppercase: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "it_IT")
-        formatter.dateFormat = "EEEE d MMMM"
-        return formatter.string(from: Date()).uppercased()
+        Date().formatted(.dateTime.locale(Locale(identifier: "it_IT")).weekday(.wide).day().month(.wide)).uppercased()
     }
 }
 

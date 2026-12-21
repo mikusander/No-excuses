@@ -42,13 +42,19 @@ enum RepExerciseProfile: String, CaseIterable, Identifiable, Sendable {
         if lower.contains("squat") || lower.contains("affond") || lower.contains("lunge") || lower.contains("bulgar") {
             return .squat
         }
-        if lower.contains("piegament") || lower.contains("pushup") || lower.contains("push-up") || lower.contains("push up") || lower.contains("dip") {
+        if lower.contains("piegament") || lower.contains("pushup") || lower.contains("push-up") || lower.contains("push up")
+            || lower.contains("dip")
+        {
             return .pushup
         }
-        if lower.contains("trazion") || lower.contains("pullup") || lower.contains("pull-up") || lower.contains("pull up") || lower.contains("chinup") || lower.contains("chin-up") || lower.contains("curl") || lower.contains("remator") {
+        if lower.contains("trazion") || lower.contains("pullup") || lower.contains("pull-up") || lower.contains("pull up")
+            || lower.contains("chinup") || lower.contains("chin-up") || lower.contains("curl") || lower.contains("remator")
+        {
             return .pullCurl
         }
-        if lower.contains("military") || lower.contains("lento avanti") || lower.contains("shoulder press") || lower.contains("overhead press") || lower.contains("spinte in alto") {
+        if lower.contains("military") || lower.contains("lento avanti") || lower.contains("shoulder press")
+            || lower.contains("overhead press") || lower.contains("spinte in alto")
+        {
             return .overhead
         }
         return nil
@@ -116,7 +122,7 @@ final class RepCounterService: NSObject {
     @ObservationIgnored
     private var motionSawPeak: Bool = false
     @ObservationIgnored
-    private var isCameraConfigured: Bool = false
+    private var cameraTask: Task<Void, Never>?
     @ObservationIgnored
     private let frameThrottle = FrameThrottleState()
 
@@ -135,13 +141,20 @@ final class RepCounterService: NSObject {
 
         switch mode {
         case .cameraPose:
-            Task { await startCameraPose() }
+            requestCameraStart()
         case .motionSensor:
             startMotionSensor()
         }
     }
 
+    private func requestCameraStart() {
+        cameraTask?.cancel()
+        cameraTask = Task { [weak self] in await self?.startCameraPose() }
+    }
+
     func stop() {
+        cameraTask?.cancel()
+        cameraTask = nil
         isRunning = false
         bodyPose = nil
         motionLevel = 0
@@ -158,7 +171,7 @@ final class RepCounterService: NSObject {
 
     func switchMode(_ newMode: RepCounterMode) {
         guard mode != newMode else { return }
-        let wasRunning = isRunning
+        let wasRunning = isRunning || cameraTask != nil
         stop()
         mode = newMode
         currentMetricLabel = "—"
@@ -171,9 +184,8 @@ final class RepCounterService: NSObject {
     func switchCamera() {
         guard mode == .cameraPose else { return }
         cameraPosition = cameraPosition == .front ? .back : .front
-        isCameraConfigured = false
-        if isRunning {
-            Task { await startCameraPose() }
+        if isRunning || cameraTask != nil {
+            requestCameraStart()
         }
     }
 
@@ -193,9 +205,12 @@ final class RepCounterService: NSObject {
     // MARK: - Modalità Fotocamera AI (Vision Pose)
 
     private func startCameraPose() async {
+        guard !Task.isCancelled, mode == .cameraPose else { return }
+        defer { if !Task.isCancelled { cameraTask = nil } }
         let authStatus = AVCaptureDevice.authorizationStatus(for: .video)
         if authStatus == .notDetermined {
             let granted = await AVCaptureDevice.requestAccess(for: .video)
+            guard !Task.isCancelled else { return }
             if !granted {
                 errorMessage = "Autorizza la fotocamera nelle Impostazioni per usare il Rep Counter AI."
                 return
@@ -206,19 +221,21 @@ final class RepCounterService: NSObject {
         }
 
         let position = cameraPosition
-        guard AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) != nil
-                || AVCaptureDevice.default(for: .video) != nil else {
+        guard
+            AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) != nil
+                || AVCaptureDevice.default(for: .video) != nil
+        else {
             errorMessage = "Fotocamera non disponibile su questo dispositivo. Passa a \"Sensore Movimento\"."
             return
         }
 
         let configured = await configureCaptureSession(position: position)
+        guard !Task.isCancelled, mode == .cameraPose, cameraPosition == position else { return }
         guard configured else {
             errorMessage = "Impossibile configurare la fotocamera."
             return
         }
 
-        isCameraConfigured = true
         isRunning = true
         statusMessage = "Inquadra il corpo intero lateralmente o frontalmente."
         let session = captureSession
@@ -244,10 +261,12 @@ final class RepCounterService: NSObject {
                     session.removeOutput(existingOut)
                 }
 
-                guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
+                guard
+                    let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
                         ?? AVCaptureDevice.default(for: .video),
-                      let input = try? AVCaptureDeviceInput(device: device),
-                      session.canAddInput(input) else {
+                    let input = try? AVCaptureDeviceInput(device: device),
+                    session.canAddInput(input)
+                else {
                     session.commitConfiguration()
                     continuation.resume(returning: false)
                     return
@@ -258,9 +277,12 @@ final class RepCounterService: NSObject {
                 output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
                 output.setSampleBufferDelegate(self, queue: self.videoQueue)
 
-                if session.canAddOutput(output) {
-                    session.addOutput(output)
+                guard session.canAddOutput(output) else {
+                    session.commitConfiguration()
+                    continuation.resume(returning: false)
+                    return
                 }
+                session.addOutput(output)
 
                 if let connection = output.connection(with: .video) {
                     if connection.isVideoRotationAngleSupported(90) {
@@ -292,23 +314,27 @@ final class RepCounterService: NSObject {
         switch profile {
         case .squat:
             if let angle = bestJointAngle(in: pose.joints, a: "rightHip", b: "rightKnee", c: "rightAnkle")
-                ?? bestJointAngle(in: pose.joints, a: "leftHip", b: "leftKnee", c: "leftAnkle") {
+                ?? bestJointAngle(in: pose.joints, a: "leftHip", b: "leftKnee", c: "leftAnkle")
+            {
                 handleAngleStateMachine(angle: angle, downThreshold: 112, upThreshold: 152)
             }
         case .pushup:
             if let angle = bestJointAngle(in: pose.joints, a: "rightShoulder", b: "rightElbow", c: "rightWrist")
-                ?? bestJointAngle(in: pose.joints, a: "leftShoulder", b: "leftElbow", c: "leftWrist") {
+                ?? bestJointAngle(in: pose.joints, a: "leftShoulder", b: "leftElbow", c: "leftWrist")
+            {
                 handleAngleStateMachine(angle: angle, downThreshold: 100, upThreshold: 150)
             }
         case .pullCurl:
             if let angle = bestJointAngle(in: pose.joints, a: "rightShoulder", b: "rightElbow", c: "rightWrist")
-                ?? bestJointAngle(in: pose.joints, a: "leftShoulder", b: "leftElbow", c: "leftWrist") {
+                ?? bestJointAngle(in: pose.joints, a: "leftShoulder", b: "leftElbow", c: "leftWrist")
+            {
                 // In curl/trazioni la fase attiva è la flessione (angolo piccolo)
                 handleAngleStateMachine(angle: angle, downThreshold: 72, upThreshold: 138, countOnPeakDown: false)
             }
         case .overhead:
             if let angle = bestJointAngle(in: pose.joints, a: "rightShoulder", b: "rightElbow", c: "rightWrist")
-                ?? bestJointAngle(in: pose.joints, a: "leftShoulder", b: "leftElbow", c: "leftWrist") {
+                ?? bestJointAngle(in: pose.joints, a: "leftShoulder", b: "leftElbow", c: "leftWrist")
+            {
                 handleAngleStateMachine(angle: angle, downThreshold: 95, upThreshold: 155)
             }
         case .generic:
@@ -444,7 +470,8 @@ extension RepCounterService: AVCaptureVideoDataOutputSampleBufferDelegate {
         do {
             try handler.perform([request])
             guard let observation = request.results?.first,
-                  let recognized = try? observation.recognizedPoints(.all) else {
+                let recognized = try? observation.recognizedPoints(.all)
+            else {
                 Task { @MainActor [weak self] in
                     self?.processDetectedPose(nil)
                 }
@@ -465,7 +492,7 @@ extension RepCounterService: AVCaptureVideoDataOutputSampleBufferDelegate {
                 ("leftKnee", .leftKnee),
                 ("rightKnee", .rightKnee),
                 ("leftAnkle", .leftAnkle),
-                ("rightAnkle", .rightAnkle)
+                ("rightAnkle", .rightAnkle),
             ]
 
             var joints: [String: CGPoint] = [:]
@@ -477,7 +504,8 @@ extension RepCounterService: AVCaptureVideoDataOutputSampleBufferDelegate {
                 }
             }
 
-            let pose: DetectedBodyPose? = joints.isEmpty
+            let pose: DetectedBodyPose? =
+                joints.isEmpty
                 ? nil
                 : DetectedBodyPose(joints: joints, confidence: totalConf / Double(joints.count))
 

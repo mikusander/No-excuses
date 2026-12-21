@@ -6,9 +6,13 @@ import Observation
 final class HistoryStore {
     var runs: [WorkoutRunDetail] = [] {
         didSet {
+            revision &+= 1
             rebuildCaches()
         }
     }
+    private(set) var revision: UInt = 0
+    @ObservationIgnored private var trendTask: Task<Void, Never>?
+    @ObservationIgnored private var requestId = UUID()
     var isLoading: Bool = false
     var errorMessage: String?
     var searchText: String = ""
@@ -51,7 +55,8 @@ final class HistoryStore {
                     return true
                 }
                 if let subs = ex.subExercises,
-                   subs.contains(where: { WorkoutNoteParser.normalizeName($0.name).contains(query) }) {
+                    subs.contains(where: { WorkoutNoteParser.normalizeName($0.name).contains(query) })
+                {
                     return true
                 }
             }
@@ -71,7 +76,8 @@ final class HistoryStore {
             if let existingIdx = indexByKey[monthStart] {
                 groups[existingIdx].runs.append(run)
             } else {
-                let title = date == .distantPast
+                let title =
+                    date == .distantPast
                     ? "Data sconosciuta"
                     : Self.monthFormatter.string(from: monthStart).capitalized
                 indexByKey[monthStart] = groups.count
@@ -84,32 +90,37 @@ final class HistoryStore {
 
     // MARK: - Caricamento & Sincronizzazione
 
-    func loadLocalFirst(userId: String) {
-        let cached = WorkoutHistoryRepository.loadCachedRuns(userId: userId)
-        if !cached.isEmpty || runs.isEmpty {
-            runs = cached
-        }
+    func loadLocalFirst(userId: String) async {
+        let baseline = revision
+        let cached = await WorkoutHistoryRepository.cache.load(userId: userId)
+        guard revision == baseline, !Task.isCancelled else { return }
+        if runs != cached { runs = cached }
     }
 
     func loadAndSync(userId: String) async {
-        if runs.isEmpty {
-            loadLocalFirst(userId: userId)
+        if runs.isEmpty || !NetworkMonitor.shared.isOnline {
+            await loadLocalFirst(userId: userId)
         }
-        guard NetworkMonitor.shared.isOnline else {
-            loadLocalFirst(userId: userId)
-            return
-        }
+        guard NetworkMonitor.shared.isOnline, !Task.isCancelled else { return }
 
+        let token = UUID()
+        requestId = token
+        let baseline = revision
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if token == requestId { isLoading = false } }
 
         do {
-            let fetched = try await WorkoutHistoryRepository.fetchAndCacheRuns(userId: userId)
-            runs = fetched
+            let fetched = try await WorkoutHistoryRepository.fetchRuns(userId: userId)
+            guard requestId == token, revision == baseline else { return }
+            let updated = await WorkoutHistoryRepository.cache.replace(fetched, userId: userId)
+            guard requestId == token, revision == baseline else { return }
+            if !updated.saved { errorMessage = "Storico aggiornato. Copia offline non riuscita." }
+            if updated.runs != runs { runs = updated.runs }
         } catch {
+            guard token == requestId, revision == baseline, !Task.isCancelled else { return }
             errorMessage = "Impossibile aggiornare lo storico: \(error.localizedDescription)"
-            loadLocalFirst(userId: userId)
+            await loadLocalFirst(userId: userId)
         }
     }
 
@@ -158,20 +169,16 @@ final class HistoryStore {
         return trendsByNormalizedName[key]
     }
 
-    func generateReport(period: ReportPeriod) -> PeriodicReportData {
-        PeriodicReportEngine.generateReport(from: runs, period: period)
-    }
-
-    // MARK: - Helpers
-
     private func rebuildCaches() {
-        let trends = PeriodicReportEngine.buildExerciseTrends(from: runs)
-        exerciseTrends = trends
-        var dict: [String: ExerciseTrendSeries] = [:]
-        dict.reserveCapacity(trends.count)
-        for series in trends {
-            dict[series.id] = series
+        trendTask?.cancel()
+        let snapshot = runs
+        trendTask = Task { [weak self] in
+            let trends = await Task.detached(priority: .utility) {
+                PeriodicReportEngine.buildExerciseTrends(from: snapshot)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.exerciseTrends = trends
+            self.trendsByNormalizedName = Dictionary(trends.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
-        trendsByNormalizedName = dict
     }
 }

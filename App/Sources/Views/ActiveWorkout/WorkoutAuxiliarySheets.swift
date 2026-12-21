@@ -95,7 +95,7 @@ struct MaxPerformanceSheet: View {
                     .foregroundStyle(.white)
 
                     Button {
-                        let parsed = Double(valueText.replacingOccurrences(of: ",", with: "."))
+                        guard let parsed = WorkoutLimits.record(valueText) else { return }
                         onConfirm(parsed)
                         dismiss()
                     } label: {
@@ -106,6 +106,8 @@ struct MaxPerformanceSheet: View {
                             .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .foregroundStyle(.black)
                     }
+
+                    .disabled(WorkoutLimits.record(valueText) == nil)
 
                     Button("Salta senza registrare") {
                         onConfirm(nil)
@@ -180,13 +182,13 @@ struct WorkoutCelebrationView: View {
             .padding(.horizontal, 24)
 
             if case .queuedOffline = store.saveResult {
-                Label("Salvato in locale. Verrà sincronizzato appena torna la rete.", systemImage: "icloud.slash.fill")
+                Label("Sessione salvata sul dispositivo. Sincronizzazione in attesa.", systemImage: "icloud.slash.fill")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
             } else {
-                Label("Sessione salvata su Supabase", systemImage: "checkmark.icloud.fill")
+                Label("Sessione sincronizzata", systemImage: "checkmark.icloud.fill")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.green)
             }

@@ -141,7 +141,8 @@ enum WorkoutSchemaAdapter {
         let metaPart = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         var parsedMeta: [String: Any]?
         if let data = metaPart.data(using: .utf8),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        {
             parsedMeta = json
         }
         return (notePart.isEmpty ? nil : notePart, parsedMeta)
@@ -155,8 +156,9 @@ enum WorkoutSchemaAdapter {
         cleanNote = cleanNote.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !meta.isEmpty,
-              let jsonData = try? JSONSerialization.data(withJSONObject: meta, options: [.sortedKeys]),
-              let jsonString = String(data: jsonData, encoding: .utf8) else {
+            let jsonData = try? JSONSerialization.data(withJSONObject: meta, options: [.sortedKeys]),
+            let jsonString = String(data: jsonData, encoding: .utf8)
+        else {
             return cleanNote.isEmpty ? nil : cleanNote
         }
 
@@ -229,9 +231,9 @@ enum WorkoutSchemaAdapter {
                 if grouped[key] == nil {
                     let blockType: ExerciseType = isCircuit ? .circuit : .superset
                     let defaultName = isCircuit ? "Circuito" : "Superset"
-                    let blockName = (metaBlockName?.isEmpty == false) ? metaBlockName! : defaultName
+                    let blockName = metaBlockName.flatMap { $0.isEmpty ? nil : $0 } ?? defaultName
                     let ex = Exercise(
-                        id: String(supersetId),
+                        id: key,
                         type: blockType,
                         name: blockName,
                         sets: supersetSets,
@@ -303,9 +305,9 @@ enum WorkoutSchemaAdapter {
                 let roundDuration = max(1, row.emom?.value?.durataRoundSecondi ?? 60)
 
                 if grouped[key] == nil {
-                    let blockName = (metaBlockName?.isEmpty == false) ? metaBlockName! : "EMOM"
+                    let blockName = metaBlockName.flatMap { $0.isEmpty ? nil : $0 } ?? "EMOM"
                     let ex = Exercise(
-                        id: String(emomId),
+                        id: key,
                         type: .emom,
                         name: blockName,
                         sets: sets,
@@ -366,7 +368,7 @@ enum WorkoutSchemaAdapter {
 
                 if grouped[key] == nil {
                     let ex = Exercise(
-                        id: String(piramideId),
+                        id: key,
                         type: .pyramid,
                         name: dictName.isEmpty ? "Piramidale" : dictName,
                         sets: 1,
@@ -410,7 +412,7 @@ enum WorkoutSchemaAdapter {
             let autoCount = meta?["autoCountType"] as? String
             output.append(
                 Exercise(
-                    id: String(row.idEsecuzione),
+                    id: "exercise:\(row.idEsecuzione)",
                     type: rowExerciseType,
                     name: dictName,
                     sets: sets,

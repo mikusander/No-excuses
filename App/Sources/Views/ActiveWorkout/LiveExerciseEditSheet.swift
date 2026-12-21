@@ -40,14 +40,14 @@ struct LiveExerciseEditSheet: View {
 
                 if draft.type == .emom {
                     Section("EMOM") {
-                        NumericInputRow(title: "Set", value: $draft.sets, range: minSets...50)
+                        NumericInputRow(title: "Set", value: $draft.sets, range: WorkoutLimits.liveRange(minimum: minSets, maximum: 50))
                         NumericInputRow(
                             title: "Round per Set",
                             value: Binding(
                                 get: { draft.effectiveEmomRounds },
                                 set: { draft.emomRounds = max(minEmomRounds, $0) }
                             ),
-                            range: minEmomRounds...120
+                            range: WorkoutLimits.liveRange(minimum: minEmomRounds, maximum: 120)
                         )
                         DurationInputRow(
                             title: "Durata Round",
@@ -66,7 +66,7 @@ struct LiveExerciseEditSheet: View {
                     .listRowBackground(AppTheme.card)
                 } else if draft.type != .pyramid {
                     Section("Parametri") {
-                        NumericInputRow(title: "Set", value: $draft.sets, range: minSets...30)
+                        NumericInputRow(title: "Set", value: $draft.sets, range: WorkoutLimits.liveRange(minimum: minSets, maximum: 50))
                         if draft.type == .reps {
                             Toggle(
                                 "A sfinimento (MAX)",
@@ -110,7 +110,10 @@ struct LiveExerciseEditSheet: View {
                 Section {
                     Toggle("Aggiorna anche la scheda salvata", isOn: $persistToTemplate)
                 } footer: {
-                    Text(isCurrentExercise ? "I valori minimi tengono conto dei set/round già in esecuzione." : "Puoi applicare le modifiche solo a questa sessione o anche alla scheda salvata.")
+                    Text(
+                        isCurrentExercise
+                            ? "I valori minimi tengono conto dei set/round già in esecuzione."
+                            : "Puoi applicare le modifiche solo a questa sessione o anche alla scheda salvata.")
                 }
                 .listRowBackground(AppTheme.card)
             }
@@ -146,7 +149,7 @@ struct LiveExerciseEditSheet: View {
 
     private func parseWeight(_ raw: String) -> Double? {
         let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        guard !normalized.isEmpty, let value = Double(normalized), value.isFinite, value > 0 else {
+        guard !normalized.isEmpty, let value = Double(normalized), value.isFinite, value > 0, value < 1_000_000 else {
             return nil
         }
         return (value * 100).rounded() / 100

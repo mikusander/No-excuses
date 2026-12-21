@@ -8,7 +8,27 @@ enum AppTheme {
     static let accent = Color(hex: 0xFF5E00)
     static let accentLight = Color(hex: 0xFF7724)
     static let cardBorder = Color.white.opacity(0.08)
-    static let subtleText = Color(hex: 0x8E8E93)
+    static let subtleText = Color(hex: 0xA1A1A6)
+
+    enum Spacing {
+        static let tight: CGFloat = 4
+        static let compact: CGFloat = 8
+        static let regular: CGFloat = 12
+        static let page: CGFloat = 16
+        static let section: CGFloat = 20
+        static let roomy: CGFloat = 24
+    }
+
+    enum Radius {
+        static let field: CGFloat = 12
+        static let panel: CGFloat = 18
+        static let card: CGFloat = 24
+    }
+
+    static func metric(_ size: CGFloat) -> Font {
+        .system(size: size, weight: .black, design: .monospaced)
+    }
+    static let touchSize: CGFloat = 44
 }
 
 extension Color {
@@ -39,7 +59,7 @@ extension Color {
 // MARK: - Card Style
 
 struct FitnessCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = 24
+    var cornerRadius: CGFloat = AppTheme.Radius.card
     var backgroundColor: Color = AppTheme.card
     var borderColor: Color = AppTheme.cardBorder
 
@@ -110,11 +130,13 @@ private struct ApplePrimaryButtonModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
+                .foregroundStyle(tint == AppTheme.accent ? Color.black : Color.primary)
                 .buttonStyle(.glassProminent)
                 .tint(tint)
                 .controlSize(.large)
         } else {
             content
+                .foregroundStyle(tint == AppTheme.accent ? Color.black : Color.primary)
                 .buttonStyle(.borderedProminent)
                 .tint(tint)
                 .controlSize(.large)
@@ -138,7 +160,7 @@ private struct AppleSecondaryButtonModifier: ViewModifier {
 
 extension View {
     func fitnessCard(
-        cornerRadius: CGFloat = 24,
+        cornerRadius: CGFloat = AppTheme.Radius.card,
         backgroundColor: Color = AppTheme.card,
         borderColor: Color = AppTheme.cardBorder
     ) -> some View {

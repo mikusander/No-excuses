@@ -1,5 +1,5 @@
-import SwiftUI
 import Supabase
+import SwiftUI
 
 struct SettingsView: View {
     let userId: String
@@ -78,9 +78,10 @@ struct SettingsView: View {
                                 } label: {
                                     Image(systemName: "pencil")
                                         .foregroundStyle(AppTheme.accent)
-                                        .padding(8)
+                                        .frame(width: 44, height: 44)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Modifica nome")
                             }
                         }
                         .padding(.vertical, 4)
@@ -163,17 +164,19 @@ struct SettingsView: View {
 
                     // Notifiche iPhone
                     Section("Notifiche iPhone") {
-                        Toggle(isOn: Binding(
-                            get: { notificationManager.isNotificationsEnabled },
-                            set: { newValue in
-                                Task { await updateNotifications(enabled: newValue) }
-                            }
-                        )) {
+                        Toggle(
+                            isOn: Binding(
+                                get: { notificationManager.isNotificationsEnabled },
+                                set: { newValue in
+                                    Task { await updateNotifications(enabled: newValue) }
+                                }
+                            )
+                        ) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Avvisi fine recupero")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
-                                Text("Suono hardware anche a schermo bloccato")
+                                Text("Segnale acustico anche a schermo bloccato")
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.subtleText)
                             }
@@ -190,12 +193,12 @@ struct SettingsView: View {
                     // Sincronizzazione Offline
                     Section("Sincronizzazione Offline") {
                         LabeledContent("Connessione", value: networkMonitor.connectionLabel)
-                        LabeledContent("Schede / Sessioni in cache", value: "\(schedeStore.schede.count) / \(max(homeStore.recentRuns.count, historyStore.runs.count))")
+                        LabeledContent("Schede / Sessioni in cache", value: "\(schedeStore.schede.count) / \(historyStore.runs.count)")
                         if syncManager.totalPendingCount > 0 {
                             LabeledContent("In coda offline", value: "\(syncManager.totalPendingCount)")
                         }
                         if let lastSync = syncManager.lastSyncDate {
-                            LabeledContent("Ultimo sync", value: lastSync.formatted(date: .omitted, time: .shortened))
+                            LabeledContent("Ultima sincronizzazione", value: lastSync.formatted(date: .omitted, time: .shortened))
                         }
 
                         Button {
@@ -208,7 +211,7 @@ struct SettingsView: View {
                                     historyStore: historyStore
                                 )
                                 if let err = syncManager.lastSyncError {
-                                    syncFeedback = "Sync parziale: \(err)"
+                                    syncFeedback = "Sincronizzazione incompleta · \(err)"
                                 } else {
                                     syncFeedback = "Sincronizzazione completata."
                                     Haptics.success()
@@ -249,7 +252,6 @@ struct SettingsView: View {
             .navigationTitle("Opzioni")
             .task {
                 syncManager.refreshCounts(userId: userId)
-                await audioManager.syncFromCloud()
                 if notificationManager.isNotificationsEnabled {
                     let status = await notificationManager.checkAuthorizationStatus()
                     if status == .denied {

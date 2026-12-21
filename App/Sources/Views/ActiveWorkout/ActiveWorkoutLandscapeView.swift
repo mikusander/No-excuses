@@ -9,90 +9,41 @@ struct ActiveWorkoutLandscapeView: View {
     let onRepCounterTap: () -> Void
     let onInstructionTap: () -> Void
 
-    @State private var audioManager = WorkoutAudioManager.shared
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 8) {
-            // Top Bar Compatta Liquid Glass
-            LiquidGlassContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    Button(action: onExitTap) {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
-                            .liquidGlassCircle()
-                    }
-                    .buttonStyle(.plain)
-
-                    Button(action: onOverviewTap) {
-                        HStack(spacing: 5) {
-                            Text("\(store.currentExerciseIndex + 1) / \(max(1, store.scheda.exercises.count))")
-                                .font(.caption.monospacedDigit().weight(.bold))
-                            Image(systemName: "list.bullet").font(.caption2)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .liquidGlassPill()
-                    }
-                    .buttonStyle(.plain)
-
-                    Spacer()
-
-                    Text(formatDuration(store.workoutElapsedSeconds))
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(AppTheme.subtleText)
-
-                    HStack(spacing: 2) {
-                        Button {
-                            audioManager.cycleAudioMode()
-                        } label: {
-                            Image(systemName: audioManager.audioMode.systemImage)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(audioManager.audioMode == .disabled ? AppTheme.subtleText : AppTheme.accent)
-                                .frame(width: 30, height: 32)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            voiceCommands.toggleListening()
-                            Haptics.light()
-                        } label: {
-                            Image(systemName: voiceCommands.isListening ? "mic.fill" : "mic.slash")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(voiceCommands.isListening ? .red : AppTheme.subtleText)
-                                .frame(width: 30, height: 32)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 4)
-                    .liquidGlassPill()
-                }
-            }
-            .padding(.horizontal, 14)
+            WorkoutHeader(
+                store: store, voice: voiceCommands, exit: onExitTap, overview: onOverviewTap,
+                note: onNoteTap, counter: onRepCounterTap
+            )
+            .padding(.horizontal, AppTheme.Spacing.page)
 
             // Contenuto a 2 colonne
             HStack(spacing: 14) {
                 // Colonna Sinistra: Contesto esercizio + timeline + footer
                 if let ex = store.currentExercise {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 6) {
                         HStack {
                             Button {
                                 store.previousExercise()
                             } label: {
                                 Image(systemName: "arrow.left")
                                     .font(.caption.weight(.bold))
-                                    .frame(width: 32, height: 32)
+                                    .frame(width: 44, height: 44)
                                     .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .foregroundStyle(.white)
                             }
+                            .accessibilityLabel("Esercizio precedente")
                             .disabled(store.currentExerciseIndex == 0)
 
                             VStack(spacing: 2) {
                                 Text(store.currentHeaderBadgeText)
                                     .font(.caption2.monospacedDigit().weight(.black))
                                     .foregroundStyle(AppTheme.accent)
+                                    .lineLimit(2)
+                                    .minimumScaleFactor(0.65)
                                 Text(ex.name)
                                     .font(.headline.weight(.black))
                                     .foregroundStyle(.white)
@@ -105,14 +56,15 @@ struct ActiveWorkoutLandscapeView: View {
                             } label: {
                                 Image(systemName: "arrow.right")
                                     .font(.caption.weight(.bold))
-                                    .frame(width: 32, height: 32)
+                                    .frame(width: 44, height: 44)
                                     .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .foregroundStyle(.white)
                             }
+                            .accessibilityLabel("Esercizio successivo")
                             .disabled(store.isLastExercise)
                         }
 
-                        // Carico + info
+                        // Carico e note tecniche
                         HStack(spacing: 8) {
                             Label(store.currentWeightLabel, systemImage: "scalemass.fill")
                                 .font(.caption.weight(.bold))
@@ -130,8 +82,11 @@ struct ActiveWorkoutLandscapeView: View {
                             }
                         }
 
-                        // Timeline Compatta scrollabile (nessun overflow anche con 30 round EMOM)
-                        landscapeTimeline(ex)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+
+                        // Sequenza di set o round
+                        landscapeTimeline(ex).frame(height: 44)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 
                         // Lista sub-esercizi compatta
                         if let subs = ex.subExercises, !subs.isEmpty {
@@ -144,11 +99,13 @@ struct ActiveWorkoutLandscapeView: View {
                                                 .foregroundStyle(.white)
                                                 .lineLimit(1)
                                             Spacer()
-                                            Text(sub.type.isDurationBased
-                                                 ? (isMaxTarget(sub.durationSeconds) ? "MAX" : formatDuration(sub.durationSeconds))
-                                                 : (isMaxTarget(sub.reps) ? "MAX REPS" : "\(sub.reps) REPS"))
-                                                .font(.caption.monospacedDigit().weight(.black))
-                                                .foregroundStyle(AppTheme.accentLight)
+                                            Text(
+                                                sub.type.isDurationBased
+                                                    ? (isMaxTarget(sub.durationSeconds) ? "MAX" : formatDuration(sub.durationSeconds))
+                                                    : (isMaxTarget(sub.reps) ? "MAX REPS" : "\(sub.reps) REPS")
+                                            )
+                                            .font(.caption.monospacedDigit().weight(.black))
+                                            .foregroundStyle(AppTheme.accentLight)
                                         }
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 6)
@@ -160,83 +117,50 @@ struct ActiveWorkoutLandscapeView: View {
                             Spacer()
                         }
 
-                        // Footer prossimo recupero
-                        HStack {
-                            Text("PROSSIMO RECUPERO")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(AppTheme.subtleText)
-                            Spacer()
-                            Text(store.nextRecoveryLabel)
-                                .font(.caption.monospacedDigit().weight(.black))
-                                .foregroundStyle(AppTheme.accent)
+                        if store.isResting {
+                            Text("A seguire · \(store.upcomingRestPreview.title)")
+                                .font(.subheadline.bold())
+                                .lineLimit(2)
+                        } else {
+                            LabeledContent("Prossimo recupero", value: store.nextRecoveryLabel)
+                                .font(.caption.monospacedDigit())
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         }
-                        .padding(.top, 4)
                     }
-                    .padding(14)
+                    .padding(10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .fitnessCard(cornerRadius: 22)
                 }
 
                 // Colonna Destra: Hero Display + CTA
-                VStack(spacing: 12) {
-                    Spacer()
-
-                    if store.isResting {
-                        Text(store.isRestPaused ? "In pausa" : "Recupero")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(store.isRestPaused ? AppTheme.subtleText : AppTheme.accent)
-                        Text(formatDuration(store.restRemainingSeconds))
-                            .font(.system(size: 72, weight: .black, design: .monospaced))
-                            .foregroundStyle(.white)
-                        Button {
-                            store.toggleRestPause()
-                        } label: {
-                            Label(
-                                store.isRestPaused ? "Riprendi" : "Pausa",
-                                systemImage: store.isRestPaused ? "play.fill" : "pause.fill"
-                            )
-                            .font(.caption.weight(.bold))
-                        }
-                        .appleSecondaryButtonStyle()
-                    } else if let ex = store.currentExercise {
-                        heroDisplay(ex)
-                    }
-
-                    Spacer()
-
-                    LiquidGlassContainer(spacing: 8) {
-                        HStack(spacing: 8) {
-                            Button(action: onNoteTap) {
-                                Image(systemName: "note.text")
-                                    .foregroundStyle(store.hasNote(at: store.currentExerciseIndex) ? AppTheme.accent : .white)
-                                    .frame(width: 44, height: 44)
-                                    .liquidGlassCircle(tint: store.hasNote(at: store.currentExerciseIndex) ? AppTheme.accent : nil)
-                            }
-                            .buttonStyle(.plain)
-
-                            if store.canUseRepCounter {
-                                Button(action: onRepCounterTap) {
-                                    Image(systemName: "figure.strengthtraining.traditional")
-                                        .foregroundStyle(.white)
-                                        .frame(width: 44, height: 44)
-                                        .liquidGlassCircle()
+                VStack(spacing: 8) {
+                    WorkoutStage {
+                        VStack(spacing: 6) {
+                            if store.isResting {
+                                Text(store.isRestPaused ? "In pausa" : "Recupero")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(store.isRestPaused ? AppTheme.subtleText : AppTheme.accent)
+                                Text(formatDuration(store.restRemainingSeconds))
+                                    .font(AppTheme.metric(62)).lineLimit(1).minimumScaleFactor(0.48)
+                                    .foregroundStyle(.white)
+                                Button {
+                                    store.toggleRestPause()
+                                } label: {
+                                    Label(
+                                        store.isRestPaused ? "Riprendi" : "Pausa",
+                                        systemImage: store.isRestPaused ? "play.fill" : "pause.fill"
+                                    )
+                                    .font(.caption.weight(.bold))
                                 }
-                                .buttonStyle(.plain)
+                                .appleSecondaryButtonStyle()
+                            } else if let ex = store.currentExercise {
+                                heroDisplay(ex)
                             }
-
-                            Button {
-                                store.completePrimaryAction()
-                            } label: {
-                                Text(store.primaryButtonTitle)
-                                    .font(.subheadline.weight(.bold))
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 32)
-                            }
-                            .applePrimaryButtonStyle()
                         }
                     }
+                    WorkoutActions(store: store, note: onNoteTap, counter: onRepCounterTap)
                 }
-                .padding(14)
+                .padding(10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .fitnessCard(cornerRadius: 22)
             }
@@ -251,39 +175,52 @@ struct ActiveWorkoutLandscapeView: View {
         case .emom:
             VStack(spacing: 8) {
                 Text(formatDuration(store.emomRoundRemainingSeconds))
-                    .font(.system(size: 72, weight: .black, design: .monospaced))
+                    .font(AppTheme.metric(62)).lineLimit(1).minimumScaleFactor(0.48)
                     .foregroundStyle(store.emomWorkFinished ? .green : (store.emomActive ? .white : AppTheme.subtleText))
-                    .onTapGesture { store.toggleEmomTimer() }
-                    .onLongPressGesture { store.resetEmomTimer() }
-                Button {
-                    store.toggleEmomWorkFinished()
-                } label: {
-                    Text(store.emomWorkFinished ? "In Riposo ✓" : "Lavoro Finito")
-                        .font(.caption.weight(.black))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(store.emomWorkFinished ? Color.green.opacity(0.25) : AppTheme.secondarySurface, in: Capsule())
-                        .foregroundStyle(store.emomWorkFinished ? .green : .white)
+                HStack(spacing: 6) {
+                    Button(action: store.toggleEmomTimer) {
+                        Image(systemName: store.emomActive ? "pause.fill" : "play.fill")
+                            .frame(width: 44, height: 44)
+                            .liquidGlassCircle()
+                    }
+                    .accessibilityLabel(store.emomActive ? "Pausa EMOM" : "Avvia EMOM")
+                    Button(action: store.resetEmomTimer) {
+                        Image(systemName: "arrow.counterclockwise")
+                            .frame(width: 44, height: 44)
+                            .liquidGlassCircle()
+                    }
+                    .accessibilityLabel("Azzera timer")
+                    Button(action: store.toggleEmomWorkFinished) {
+                        Text(store.emomWorkFinished ? "Riprendi" : "Lavoro finito")
+                            .font(.subheadline.bold())
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .liquidGlassPill()
+                            .foregroundStyle(store.emomWorkFinished ? .green : .white)
+                    }
                 }
+                .buttonStyle(.plain)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
         case .isometry, .cardio:
             let isMax = store.isCurrentTargetMaxDuration
             Text(formatDuration(isMax ? store.isometryStopwatchElapsed : store.isometryRemainingSeconds))
-                .font(.system(size: 72, weight: .black, design: .monospaced))
+                .font(AppTheme.metric(62)).lineLimit(1).minimumScaleFactor(0.48)
                 .foregroundStyle((isMax ? store.isometryStopwatchActive : store.isometryActive) ? .white : AppTheme.subtleText)
-                .onTapGesture { store.toggleIsometryTimer() }
-                .onLongPressGesture { store.resetIsometryTimer() }
+            WorkoutTimerControls(
+                running: isMax ? store.isometryStopwatchActive : store.isometryActive,
+                toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
         case .circuit:
             VStack(spacing: 8) {
                 Text(formatDuration(store.circuitStopwatchElapsed))
-                    .font(.system(size: 62, weight: .black, design: .monospaced))
+                    .font(AppTheme.metric(62)).lineLimit(1).minimumScaleFactor(0.48)
                     .foregroundStyle(store.circuitStopwatchActive ? .white : AppTheme.subtleText)
                 Button(store.circuitStopwatchActive ? "Pausa" : "Avvia") {
                     store.toggleCircuitStopwatch()
                 }
                 .font(.caption.weight(.black))
                 .padding(.horizontal, 16)
-                .padding(.vertical, 6)
+                .frame(minHeight: 44)
                 .background(AppTheme.secondarySurface, in: Capsule())
                 .foregroundStyle(.white)
             }
@@ -291,7 +228,7 @@ struct ActiveWorkoutLandscapeView: View {
             let reps = store.currentPyramidStep?.reps ?? 0
             VStack(spacing: 4) {
                 Text(isMaxTarget(reps) ? "MAX" : "\(reps)")
-                    .font(.system(size: 78, weight: .black, design: .monospaced))
+                    .font(AppTheme.metric(78)).lineLimit(1).minimumScaleFactor(0.48)
                     .foregroundStyle(.white)
                 Text("RIPETIZIONI")
                     .font(.caption2.weight(.black))
@@ -303,18 +240,27 @@ struct ActiveWorkoutLandscapeView: View {
                     .font(.title2.weight(.black))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
-                if let sub = store.currentSubExercise {
-                    Text(sub.type.isDurationBased
-                         ? (isMaxTarget(sub.durationSeconds) ? "MAX" : formatDuration(sub.durationSeconds))
-                         : (isMaxTarget(sub.reps) ? "MAX REPS" : "\(sub.reps) REPS"))
-                        .font(.title.monospacedDigit().weight(.black))
-                        .foregroundStyle(AppTheme.accent)
+                if store.isCurrentTargetDurationBased {
+                    let isMax = store.isCurrentTargetMaxDuration
+                    Text(formatDuration(isMax ? store.isometryStopwatchElapsed : store.isometryRemainingSeconds))
+                        .font(.title.monospacedDigit().bold())
+                    WorkoutTimerControls(
+                        running: isMax ? store.isometryStopwatchActive : store.isometryActive,
+                        toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
+                } else if let sub = store.currentSubExercise {
+                    Text(
+                        sub.type.isDurationBased
+                            ? (isMaxTarget(sub.durationSeconds) ? "MAX" : formatDuration(sub.durationSeconds))
+                            : (isMaxTarget(sub.reps) ? "MAX REPS" : "\(sub.reps) REPS")
+                    )
+                    .font(.title.monospacedDigit().weight(.black))
+                    .foregroundStyle(AppTheme.accent)
                 }
             }
         case .reps:
             VStack(spacing: 4) {
                 Text(isMaxTarget(ex.reps) ? "MAX" : "\(ex.reps)")
-                    .font(.system(size: 80, weight: .black, design: .monospaced))
+                    .font(AppTheme.metric(80)).lineLimit(1).minimumScaleFactor(0.48)
                     .foregroundStyle(isMaxTarget(ex.reps) ? AppTheme.accent : .white)
                 Text("RIPETIZIONI")
                     .font(.caption2.weight(.black))
@@ -348,7 +294,7 @@ struct ActiveWorkoutLandscapeView: View {
 
         return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+                LazyHStack(spacing: 6) {
                     ForEach(0..<count, id: \.self) { idx in
                         let isCurrent = idx == currentIdx
                         let isDone = idx < currentIdx
@@ -360,10 +306,13 @@ struct ActiveWorkoutLandscapeView: View {
                             Text("\(prefix)\(idx + 1)\(isDone ? "✓" : "")")
                                 .font(.caption2.monospacedDigit().weight(.black))
                                 .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
+                                .frame(minWidth: 44, minHeight: 44)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(isCurrent ? AppTheme.accent.opacity(0.28) : (isDone ? Color.green.opacity(0.18) : Color.white.opacity(0.06)))
+                                        .fill(
+                                            isCurrent
+                                                ? AppTheme.accent.opacity(0.28)
+                                                : (isDone ? Color.green.opacity(0.18) : Color.white.opacity(0.06)))
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -377,7 +326,7 @@ struct ActiveWorkoutLandscapeView: View {
                 }
             }
             .onChange(of: currentIdx) { _, newValue in
-                withAnimation {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                     proxy.scrollTo(newValue, anchor: .center)
                 }
             }

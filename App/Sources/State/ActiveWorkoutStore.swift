@@ -63,6 +63,9 @@ final class ActiveWorkoutStore {
     var isCompleted: Bool = false
     var isSavingWorkout: Bool = false
     var saveResult: WorkoutSaveResult?
+    var operationError: String?
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var isResuming = false
 
     // Helper interni timer
     @ObservationIgnored
@@ -70,9 +73,9 @@ final class ActiveWorkoutStore {
     @ObservationIgnored
     private var lastRestBeepSecond: Int?
     @ObservationIgnored
-    private var lastEmomBeepSecond: Int?
+    var lastEmomBeepSecond: Int?
     @ObservationIgnored
-    private var lastIsoBeepSecond: Int?
+    var lastIsoBeepSecond: Int?
     @ObservationIgnored
     private var lastCheckpointSavedAt: Date = .distantPast
     @ObservationIgnored
@@ -87,20 +90,12 @@ final class ActiveWorkoutStore {
         self.scheda = scheda
         self.sessionStartDate = Date()
         configureInitialTimersForCurrentExercise()
-        startTicker()
-        Task {
-            await WorkoutNotificationManager.shared.requestAuthorizationIfNeeded()
-        }
-        startOrUpdateLiveActivity(forceStart: true)
-        persistCheckpoint(force: true)
-        if let first = currentExercise {
-            WorkoutVoiceCoach.shared.announceSetCue(exercise: first, setIndex: 0, delay: 0.25)
-        }
     }
 
     init(userId: String, checkpoint: ActiveWorkoutCheckpoint) {
         self.userId = userId
         self.scheda = checkpoint.scheda
+        self.isResuming = true
         let maxIdx = max(0, checkpoint.scheda.exercises.count - 1)
         self.currentExerciseIndex = min(max(0, checkpoint.currentExerciseIndex), maxIdx)
         self.currentSetIndex = max(0, checkpoint.currentSetIndex)
@@ -136,6 +131,16 @@ final class ActiveWorkoutStore {
         self.generalNote = checkpoint.generalNote
         self.exerciseNotesByIndex = checkpoint.exerciseNotesByIndex
 
+        if let exercise = currentExercise {
+            currentSetIndex = min(currentSetIndex, max(0, exercise.sets - 1))
+            currentSubExerciseIndex = min(currentSubExerciseIndex, max(0, (exercise.subExercises?.count ?? 1) - 1))
+            currentPyramidStepIndex = min(currentPyramidStepIndex, max(0, (exercise.pyramidSteps?.count ?? 1) - 1))
+            currentEmomRoundIndex = min(currentEmomRoundIndex, exercise.effectiveEmomRounds - 1)
+        }
+        if isResting, restEndDate == nil {
+            isRestPaused = true
+            restRemainingSeconds = max(1, checkpoint.pausedRestSeconds ?? restTotalSeconds)
+        }
         if isResting, let end = restEndDate {
             restRemainingSeconds = remainingSeconds(until: end)
         }
@@ -145,263 +150,45 @@ final class ActiveWorkoutStore {
         if isometryActive, let end = isometryEndDate {
             isometryRemainingSeconds = remainingSeconds(until: end)
         }
+    }
 
+    func start() {
+        guard !started else { return }
+        started = true
         startTicker()
+        if isResuming {
+            restoreNotifications()
+        } else {
+            persistCheckpoint(force: true)
+            if let first = currentExercise {
+                WorkoutVoiceCoach.shared.announceSetCue(exercise: first, setIndex: 0, delay: 0.25)
+            }
+        }
         Task {
             await WorkoutNotificationManager.shared.requestAuthorizationIfNeeded()
         }
         startOrUpdateLiveActivity(forceStart: true)
     }
 
+    private func restoreNotifications() {
+        let notifications = WorkoutNotificationManager.shared
+        if let end = restEndDate, isResting, !isRestPaused {
+            notifications.scheduleTimerNotification(
+                title: "Recupero terminato", body: upcomingRestPreview.title,
+                fireDate: end, identifier: WorkoutNotificationManager.restIdentifier)
+        } else if let end = emomRoundEndDate, emomActive {
+            notifications.scheduleTimerNotification(
+                title: "Round terminato", body: currentHeaderBadgeText,
+                fireDate: end, identifier: WorkoutNotificationManager.emomIdentifier)
+        } else if let end = isometryEndDate, isometryActive {
+            notifications.scheduleTimerNotification(
+                title: "Tempo completato", body: currentExercise?.name ?? scheda.nome,
+                fireDate: end, identifier: WorkoutNotificationManager.isometryIdentifier)
+        }
+    }
+
     deinit {
         tickerTask?.cancel()
-    }
-
-    // MARK: - Proprietà derivate
-
-    var currentExercise: Exercise? {
-        guard scheda.exercises.indices.contains(currentExerciseIndex) else { return nil }
-        return scheda.exercises[currentExerciseIndex]
-    }
-
-    var currentSubExercise: SubExercise? {
-        guard let ex = currentExercise,
-              let subs = ex.subExercises,
-              subs.indices.contains(currentSubExerciseIndex) else {
-            return nil
-        }
-        return subs[currentSubExerciseIndex]
-    }
-
-    var currentPyramidStep: PyramidStep? {
-        guard let ex = currentExercise,
-              let steps = ex.pyramidSteps,
-              steps.indices.contains(currentPyramidStepIndex) else {
-            return nil
-        }
-        return steps[currentPyramidStepIndex]
-    }
-
-    var isLastExercise: Bool {
-        currentExerciseIndex >= max(0, scheda.exercises.count - 1)
-    }
-
-    var isLastSet: Bool {
-        guard let ex = currentExercise else { return true }
-        return currentSetIndex >= max(0, ex.sets - 1)
-    }
-
-    var isLastEmomRound: Bool {
-        guard let ex = currentExercise else { return true }
-        return currentEmomRoundIndex >= max(0, ex.effectiveEmomRounds - 1)
-    }
-
-    var isLastPyramidStep: Bool {
-        guard let ex = currentExercise else { return true }
-        let count = max(1, ex.pyramidSteps?.count ?? 1)
-        return currentPyramidStepIndex >= count - 1
-    }
-
-    var isFinalCompletionAction: Bool {
-        guard isLastExercise, let ex = currentExercise else { return false }
-        switch ex.type {
-        case .emom:
-            return isLastSet && isLastEmomRound
-        case .pyramid:
-            return isLastPyramidStep
-        case .superset:
-            let lastSub = currentSubExerciseIndex >= max(0, (ex.subExercises?.count ?? 1) - 1)
-            return isLastSet && lastSub
-        case .reps, .isometry, .cardio, .circuit:
-            return isLastSet
-        }
-    }
-
-    var overallProgressFraction: Double {
-        let total = max(1, scheda.exercises.count)
-        let current = Double(currentExerciseIndex) + currentExerciseProgressFraction
-        return min(1.0, max(0.0, current / Double(total)))
-    }
-
-    var currentExerciseProgressFraction: Double {
-        guard let ex = currentExercise else { return 0 }
-        if isResting && pendingExerciseAdvance { return 1.0 }
-        switch ex.type {
-        case .pyramid:
-            let total = max(1, ex.pyramidSteps?.count ?? 1)
-            let done = pendingPyramidAdvance ? currentPyramidStepIndex + 1 : currentPyramidStepIndex
-            return min(1.0, max(0.0, Double(done) / Double(total)))
-        case .emom:
-            let total = max(1, ex.sets * ex.effectiveEmomRounds)
-            let done = isResting
-                ? (currentSetIndex + 1) * ex.effectiveEmomRounds
-                : currentSetIndex * ex.effectiveEmomRounds + currentEmomRoundIndex
-            return min(1.0, max(0.0, Double(done) / Double(total)))
-        case .superset:
-            let subCount = max(1, ex.subExercises?.count ?? 1)
-            let total = max(1, ex.sets * subCount)
-            let done = isResting
-                ? (currentSetIndex + 1) * subCount
-                : currentSetIndex * subCount + currentSubExerciseIndex
-            return min(1.0, max(0.0, Double(done) / Double(total)))
-        case .reps, .isometry, .cardio, .circuit:
-            let total = max(1, ex.sets)
-            let done = isResting ? currentSetIndex + 1 : currentSetIndex
-            return min(1.0, max(0.0, Double(done) / Double(total)))
-        }
-    }
-
-    func exerciseProgressFraction(at index: Int) -> Double {
-        if index < currentExerciseIndex { return 1.0 }
-        if index > currentExerciseIndex { return 0.0 }
-        return currentExerciseProgressFraction
-    }
-
-    var primaryButtonTitle: String {
-        if isResting { return "Salta Recupero" }
-        guard let ex = currentExercise else { return "Termina" }
-        if isFinalCompletionAction {
-            return "Termina Allenamento"
-        }
-        switch ex.type {
-        case .emom:
-            if !isLastEmomRound { return "Prossimo Round" }
-            if !isLastSet { return "Fine Set \(currentSetIndex + 1)" }
-            return "Prossimo Esercizio"
-        case .circuit:
-            return isLastSet ? "Completa Circuito" : "Completa Giro \(currentSetIndex + 1)"
-        case .superset:
-            let count = ex.subExercises?.count ?? 1
-            if currentSubExerciseIndex < count - 1 {
-                return "Prossima Stazione"
-            }
-            return isLastSet ? "Completa Superset" : "Fine Round \(currentSetIndex + 1)"
-        case .pyramid:
-            return isLastPyramidStep ? "Completa Piramide" : "Completa Step \(currentPyramidStepIndex + 1)"
-        case .reps, .isometry, .cardio:
-            return isLastSet ? "Completa Esercizio" : "Completa Set \(currentSetIndex + 1)"
-        }
-    }
-
-    var currentHeaderBadgeText: String {
-        guard let ex = currentExercise else { return "" }
-        switch ex.type {
-        case .pyramid:
-            return "Step \(currentPyramidStepIndex + 1) di \(max(1, ex.pyramidSteps?.count ?? 1))"
-        case .emom:
-            if ex.sets > 1 {
-                return "Set \(currentSetIndex + 1)/\(ex.sets) · Round \(currentEmomRoundIndex + 1)/\(ex.effectiveEmomRounds)"
-            }
-            return "Round \(currentEmomRoundIndex + 1) di \(ex.effectiveEmomRounds)"
-        case .circuit:
-            return "Giro \(currentSetIndex + 1) di \(ex.sets)"
-        case .superset:
-            return "Round \(currentSetIndex + 1) di \(ex.sets)"
-        case .reps, .isometry, .cardio:
-            return "Set \(currentSetIndex + 1) di \(ex.sets)"
-        }
-    }
-
-    var currentWeightLabel: String {
-        guard let ex = currentExercise else { return "Corpo libero" }
-        switch ex.type {
-        case .pyramid:
-            return formatWeight(currentPyramidStep?.weightKg ?? ex.weightKg)
-        case .superset:
-            return formatWeight(currentSubExercise?.weightKg ?? ex.weightKg)
-        default:
-            return formatWeight(ex.weightKg)
-        }
-    }
-
-    var nextRecoveryLabel: String {
-        guard let ex = currentExercise else { return "Fine" }
-        switch ex.type {
-        case .emom:
-            if !isLastEmomRound {
-                return formatDuration(emomRoundRemainingSeconds)
-            }
-            if !isLastSet {
-                return formatDuration(ex.restSeconds)
-            }
-            return ex.transitionRestSeconds > 0 ? formatDuration(ex.transitionRestSeconds) : (isLastExercise ? "Fine Scheda" : "Prossimo Es.")
-        case .pyramid:
-            if !isLastPyramidStep {
-                return formatDuration(currentPyramidStep?.restSeconds ?? 0)
-            }
-            return ex.transitionRestSeconds > 0 ? formatDuration(ex.transitionRestSeconds) : (isLastExercise ? "Fine Scheda" : "Prossimo Es.")
-        case .reps, .isometry, .cardio, .superset, .circuit:
-            if !isLastSet {
-                return formatDuration(ex.restSeconds)
-            }
-            return ex.transitionRestSeconds > 0 ? formatDuration(ex.transitionRestSeconds) : (isLastExercise ? "Fine Scheda" : "Prossimo Es.")
-        }
-    }
-
-    var upcomingRestPreview: (title: String, subtitle: String, weightKg: Double?) {
-        guard let ex = currentExercise else {
-            return ("Allenamento", "", nil)
-        }
-        if pendingExerciseAdvance {
-            let nextIdx = currentExerciseIndex + 1
-            if scheda.exercises.indices.contains(nextIdx) {
-                let nextEx = scheda.exercises[nextIdx]
-                return (nextEx.name, nextEx.summaryLine, nextEx.weightKg)
-            }
-            return ("Fine Allenamento", "Ultimo passo", nil)
-        }
-        if ex.type == .pyramid, pendingPyramidAdvance {
-            let nextStepIdx = currentPyramidStepIndex + 1
-            let step = ex.pyramidSteps?[safe: nextStepIdx]
-            let reps = step.map { isMaxTarget($0.reps) ? "MAX reps" : "\($0.reps) reps" } ?? ""
-            return (ex.name, "Step \(nextStepIdx + 1) di \(ex.pyramidSteps?.count ?? 1) · \(reps)", step?.weightKg ?? ex.weightKg)
-        }
-        if ex.type == .emom {
-            return (ex.name, "Set \(currentSetIndex + 2)/\(ex.sets) · Round 1/\(ex.effectiveEmomRounds)", ex.weightKg)
-        }
-        if ex.type == .circuit {
-            return (ex.name, "Giro \(currentSetIndex + 2) di \(ex.sets)", ex.weightKg)
-        }
-        if ex.type == .superset {
-            return (ex.name, "Round \(currentSetIndex + 2) di \(ex.sets)", ex.weightKg)
-        }
-        return (ex.name, "Set \(currentSetIndex + 2) di \(ex.sets)", ex.weightKg)
-    }
-
-    var isCurrentTargetDurationBased: Bool {
-        guard let ex = currentExercise else { return false }
-        if ex.type == .isometry || ex.type == .cardio { return true }
-        if ex.type == .superset { return currentSubExercise?.type.isDurationBased == true }
-        return false
-    }
-
-    var currentTargetDurationSeconds: Int {
-        guard let ex = currentExercise else { return 0 }
-        if ex.type == .superset { return max(0, currentSubExercise?.durationSeconds ?? 0) }
-        return max(0, ex.durationSeconds)
-    }
-
-    var isCurrentTargetMaxDuration: Bool {
-        isCurrentTargetDurationBased && currentTargetDurationSeconds == 0
-    }
-
-    var emomRoundProgressRatio: Double {
-        guard let ex = currentExercise else { return 0 }
-        let total = Double(max(1, ex.effectiveEmomRoundDuration))
-        return min(1.0, max(0.0, Double(emomRoundRemainingSeconds) / total))
-    }
-
-    var restProgressRatio: Double {
-        guard restTotalSeconds > 0 else { return 0 }
-        return min(1.0, max(0.0, Double(restRemainingSeconds) / Double(restTotalSeconds)))
-    }
-
-    func exerciseNote(at index: Int) -> String {
-        exerciseNotesByIndex[index] ?? ""
-    }
-
-    func hasNote(at index: Int) -> Bool {
-        !(exerciseNotesByIndex[index] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     // MARK: - Ticker Loop Unificato (250ms)
@@ -535,6 +322,7 @@ final class ActiveWorkoutStore {
     // MARK: - Azione Primaria
 
     func completePrimaryAction() {
+        guard !isCompleted, !isSavingWorkout, pendingMaxRecordRequest == nil else { return }
         Haptics.medium()
         if isResting {
             skipRest()
@@ -873,181 +661,6 @@ final class ActiveWorkoutStore {
         }
     }
 
-    // MARK: - EMOM
-
-    func toggleEmomTimer() {
-        guard let ex = currentExercise, ex.type == .emom else { return }
-        Haptics.light()
-        if emomActive {
-            pauseEmomTimer()
-        } else {
-            let secs = emomRoundRemainingSeconds > 0 ? emomRoundRemainingSeconds : ex.effectiveEmomRoundDuration
-            emomRoundRemainingSeconds = secs
-            let end = Date().addingTimeInterval(TimeInterval(secs))
-            emomRoundEndDate = end
-            emomActive = true
-            lastEmomBeepSecond = nil
-            WorkoutNotificationManager.shared.scheduleTimerNotification(
-                title: "EMOM — Round \(currentEmomRoundIndex + 1)/\(ex.effectiveEmomRounds)",
-                body: "Tempo scaduto per \(ex.name)",
-                fireDate: end,
-                identifier: WorkoutNotificationManager.emomIdentifier
-            )
-            WorkoutVoiceCoach.shared.announceEmomNextRound(delay: 0.45)
-            startOrUpdateLiveActivity()
-            persistCheckpoint(force: true)
-        }
-    }
-
-    private func pauseEmomTimer() {
-        if let end = emomRoundEndDate {
-            emomRoundRemainingSeconds = remainingSeconds(until: end)
-        }
-        emomActive = false
-        emomRoundEndDate = nil
-        lastEmomBeepSecond = nil
-        WorkoutNotificationManager.shared.cancelTimerNotification(identifier: WorkoutNotificationManager.emomIdentifier)
-        startOrUpdateLiveActivity()
-        persistCheckpoint(force: true)
-    }
-
-    func stopEmomTimer() {
-        emomActive = false
-        emomRoundEndDate = nil
-        lastEmomBeepSecond = nil
-        WorkoutNotificationManager.shared.cancelTimerNotification(identifier: WorkoutNotificationManager.emomIdentifier)
-    }
-
-    func resetEmomTimer() {
-        guard let ex = currentExercise, ex.type == .emom else { return }
-        Haptics.medium()
-        stopEmomTimer()
-        emomWorkFinished = false
-        emomRoundRemainingSeconds = ex.effectiveEmomRoundDuration
-        startOrUpdateLiveActivity()
-        persistCheckpoint(force: true)
-    }
-
-    func toggleEmomWorkFinished() {
-        Haptics.light()
-        emomWorkFinished.toggle()
-        startOrUpdateLiveActivity()
-        persistCheckpoint(force: true)
-    }
-
-    func jumpToEmomRound(_ roundIndex: Int) {
-        guard let ex = currentExercise, ex.type == .emom else { return }
-        Haptics.light()
-        stopEmomTimer()
-        emomWorkFinished = false
-        currentEmomRoundIndex = min(max(0, roundIndex), ex.effectiveEmomRounds - 1)
-        emomRoundRemainingSeconds = ex.effectiveEmomRoundDuration
-        startOrUpdateLiveActivity()
-        persistCheckpoint(force: true)
-    }
-
-    // MARK: - Isometria / Cardio
-
-    func toggleIsometryTimer() {
-        Haptics.light()
-        if isCurrentTargetMaxDuration {
-            if isometryStopwatchActive {
-                pauseIsometryStopwatch()
-            } else {
-                isometryStopwatchStartDate = Date()
-                isometryStopwatchActive = true
-            }
-            return
-        }
-
-        if isometryActive {
-            if let end = isometryEndDate {
-                isometryRemainingSeconds = remainingSeconds(until: end)
-            }
-            isometryActive = false
-            isometryEndDate = nil
-            lastIsoBeepSecond = nil
-            WorkoutNotificationManager.shared.cancelTimerNotification(identifier: WorkoutNotificationManager.isometryIdentifier)
-        } else {
-            let target = currentTargetDurationSeconds
-            let secs = isometryRemainingSeconds > 0 ? isometryRemainingSeconds : max(1, target)
-            isometryRemainingSeconds = secs
-            let end = Date().addingTimeInterval(TimeInterval(secs))
-            isometryEndDate = end
-            isometryActive = true
-            lastIsoBeepSecond = nil
-            WorkoutNotificationManager.shared.scheduleTimerNotification(
-                title: "Tempo completato",
-                body: currentExercise?.name ?? "Esercizio",
-                fireDate: end,
-                identifier: WorkoutNotificationManager.isometryIdentifier
-            )
-        }
-        startOrUpdateLiveActivity()
-        persistCheckpoint(force: true)
-    }
-
-    func resetIsometryTimer() {
-        Haptics.medium()
-        stopIsometryTimer()
-        resetIsometryStopwatch()
-        configureIsometryForCurrentTarget()
-        startOrUpdateLiveActivity()
-        persistCheckpoint(force: true)
-    }
-
-    private func stopIsometryTimer() {
-        isometryActive = false
-        isometryEndDate = nil
-        lastIsoBeepSecond = nil
-        WorkoutNotificationManager.shared.cancelTimerNotification(identifier: WorkoutNotificationManager.isometryIdentifier)
-    }
-
-    private func pauseIsometryStopwatch() {
-        if let start = isometryStopwatchStartDate {
-            isometryStopwatchAccumulated += max(0, Int(Date().timeIntervalSince(start)))
-            isometryStopwatchElapsed = isometryStopwatchAccumulated
-        }
-        isometryStopwatchStartDate = nil
-        isometryStopwatchActive = false
-    }
-
-    private func resetIsometryStopwatch() {
-        isometryStopwatchActive = false
-        isometryStopwatchStartDate = nil
-        isometryStopwatchAccumulated = 0
-        isometryStopwatchElapsed = 0
-    }
-
-    // MARK: - Circuito Stopwatch
-
-    func toggleCircuitStopwatch() {
-        Haptics.light()
-        if circuitStopwatchActive {
-            pauseCircuitStopwatch()
-        } else {
-            circuitStopwatchStartDate = Date()
-            circuitStopwatchActive = true
-        }
-        persistCheckpoint(force: true)
-    }
-
-    private func pauseCircuitStopwatch() {
-        if let start = circuitStopwatchStartDate {
-            circuitStopwatchAccumulated += max(0, Int(Date().timeIntervalSince(start)))
-            circuitStopwatchElapsed = circuitStopwatchAccumulated
-        }
-        circuitStopwatchStartDate = nil
-        circuitStopwatchActive = false
-    }
-
-    func resetCircuitStopwatch() {
-        circuitStopwatchActive = false
-        circuitStopwatchStartDate = nil
-        circuitStopwatchAccumulated = 0
-        circuitStopwatchElapsed = 0
-    }
-
     // MARK: - Navigazione Esercizi
 
     func previousExercise() {
@@ -1101,7 +714,7 @@ final class ActiveWorkoutStore {
         configureIsometryForCurrentTarget()
     }
 
-    private func configureIsometryForCurrentTarget() {
+    func configureIsometryForCurrentTarget() {
         if isCurrentTargetDurationBased {
             isometryRemainingSeconds = currentTargetDurationSeconds
         } else {
@@ -1115,7 +728,8 @@ final class ActiveWorkoutStore {
         at index: Int,
         updated: Exercise,
         persistToTemplate: Bool,
-        schedeStore: SchedeStore?
+        schedeStore: SchedeStore,
+        syncManager: WorkoutSyncManager
     ) async {
         guard scheda.exercises.indices.contains(index) else { return }
         scheda.exercises[index] = updated
@@ -1136,16 +750,19 @@ final class ActiveWorkoutStore {
             }
         }
 
-        if persistToTemplate, let schedeStore {
-            if let refreshed = try? await schedeStore.saveUpdatedScheda(scheda, userId: userId) {
-                // Mantiene record e note locali in memoria
-                var merged = refreshed
-                for i in merged.exercises.indices where scheda.exercises.indices.contains(i) {
-                    merged.exercises[i].completedSetsRecords = scheda.exercises[i].completedSetsRecords
-                    merged.exercises[i].lapDurationsSeconds = scheda.exercises[i].lapDurationsSeconds
-                    merged.exercises[i].totalCircuitDurationSeconds = scheda.exercises[i].totalCircuitDurationSeconds
-                }
-                scheda = merged
+        if persistToTemplate {
+            guard schedeStore.schede.contains(where: { $0.idScheda == scheda.idScheda }) else {
+                operationError = "Scheda originale non disponibile. La modifica vale per questa sessione."
+                persistCheckpoint(force: true)
+                return
+            }
+            do {
+                let folder = FolderRepository.folderForScheda(schedaId: scheda.idScheda, state: schedeStore.folderState)
+                let saved = try await schedeStore.saveEditedScheda(scheda, folderId: folder, userId: userId, syncManager: syncManager)
+                scheda.idScheda = saved.scheda.idScheda
+                if !saved.syncedOnline { operationError = "Modifica salvata sul dispositivo, in attesa di sincronizzazione." }
+            } catch {
+                operationError = "La modifica vale solo per questa sessione. \(error.localizedDescription)"
             }
         }
 
@@ -1177,6 +794,7 @@ final class ActiveWorkoutStore {
     // MARK: - Ciclo di Vita & Persistenza
 
     func handleScenePhaseChange(_ phase: ScenePhase) {
+        guard started, !isSavingWorkout, !isCompleted else { return }
         switch phase {
         case .active:
             if sessionStartDate == nil && !isCompleted {
@@ -1186,11 +804,10 @@ final class ActiveWorkoutStore {
             startOrUpdateLiveActivity()
         case .inactive, .background:
             if let start = sessionStartDate {
-                accumulatedWorkoutSeconds += max(0, Int(Date().timeIntervalSince(start)))
-                workoutElapsedSeconds = accumulatedWorkoutSeconds
-                sessionStartDate = nil
+                // Bloccare lo schermo non sospende la sessione o i timer.
+                workoutElapsedSeconds = accumulatedWorkoutSeconds + max(0, Int(Date().timeIntervalSince(start)))
             }
-            persistCheckpoint(force: true)
+            _ = saveCheckpointNow()
         @unknown default:
             break
         }
@@ -1204,7 +821,16 @@ final class ActiveWorkoutStore {
         }
         lastCheckpointSavedAt = now
 
-        let checkpoint = ActiveWorkoutCheckpoint(
+        guard started else { return }
+        WorkoutCheckpointStore.schedule(makeCheckpoint()) { [weak self] success in
+            if !success {
+                Task { @MainActor in self?.operationError = "Salvataggio locale non riuscito. Controlla lo spazio disponibile." }
+            }
+        }
+    }
+
+    func makeCheckpoint() -> ActiveWorkoutCheckpoint {
+        ActiveWorkoutCheckpoint(
             userId: userId,
             scheda: scheda,
             currentExerciseIndex: currentExerciseIndex,
@@ -1214,6 +840,7 @@ final class ActiveWorkoutStore {
             currentEmomRoundIndex: currentEmomRoundIndex,
             isResting: isResting,
             restEndDate: restEndDate,
+            pausedRestSeconds: isRestPaused ? restRemainingSeconds : nil,
             restTotalSeconds: restTotalSeconds,
             pendingExerciseAdvance: pendingExerciseAdvance,
             pendingPyramidAdvance: pendingPyramidAdvance,
@@ -1230,25 +857,34 @@ final class ActiveWorkoutStore {
             elapsedWorkoutSeconds: workoutElapsedSeconds,
             generalNote: generalNote,
             exerciseNotesByIndex: exerciseNotesByIndex,
-            savedAt: now
+            savedAt: Date()
         )
-        WorkoutCheckpointStore.save(checkpoint)
     }
 
-    func saveAndExit() {
+    private func saveCheckpointNow() -> Bool {
+        guard started, !isCompleted, !isSavingWorkout else { return false }
+        let success = WorkoutCheckpointStore.save(makeCheckpoint())
+        if !success { operationError = "Salvataggio locale non riuscito. Controlla lo spazio disponibile e riprova." }
+        return success
+    }
+
+    func saveAndExit() -> Bool {
+        guard saveCheckpointNow() else { return false }
+        started = false
         tickerTask?.cancel()
         if let start = sessionStartDate {
             accumulatedWorkoutSeconds += max(0, Int(Date().timeIntervalSince(start)))
             workoutElapsedSeconds = accumulatedWorkoutSeconds
             sessionStartDate = nil
         }
-        persistCheckpoint(force: true)
         WorkoutVoiceCoach.shared.stopSpeaking()
         WorkoutNotificationManager.shared.cancelAllWorkoutNotifications()
         WorkoutLiveActivityManager.shared.endAll()
+        return true
     }
 
     func abandonWorkout() {
+        started = false
         tickerTask?.cancel()
         stopRest()
         stopEmomTimer()
@@ -1275,15 +911,27 @@ final class ActiveWorkoutStore {
             sessionStartDate = nil
         }
 
-        let result = await WorkoutRunRepository.saveCompletedWorkout(
-            userId: userId,
-            schedaId: scheda.idScheda,
-            workoutName: scheda.nome,
-            exercises: scheda.exercises,
-            durationSeconds: workoutElapsedSeconds,
-            generalNote: generalNote,
-            exerciseNotesByIndex: exerciseNotesByIndex
-        )
+        let result: WorkoutSaveResult
+        do {
+            result = try await WorkoutRunRepository.saveCompletedWorkout(
+                userId: userId,
+                schedaId: scheda.idScheda,
+                workoutName: scheda.nome,
+                exercises: scheda.exercises,
+                durationSeconds: workoutElapsedSeconds,
+                generalNote: generalNote,
+                exerciseNotesByIndex: exerciseNotesByIndex
+            )
+        } catch {
+            isSavingWorkout = false
+            operationError = "Sessione non salvata. Controlla lo spazio disponibile e riprova."
+            sessionStartDate = Date()
+            startTicker()
+            startOrUpdateLiveActivity(forceStart: true)
+            Haptics.error()
+            return
+        }
+        started = false
         WorkoutCheckpointStore.clear(userId: userId)
         saveResult = result
         isSavingWorkout = false
@@ -1294,29 +942,28 @@ final class ActiveWorkoutStore {
 
     // MARK: - Comandi Vocali & Rep Counter
 
-    var canUseRepCounter: Bool {
-        guard !isResting, let ex = currentExercise else { return false }
-        if ex.type == .isometry || ex.type == .cardio {
-            return false
-        }
-        if let auto = ex.autoCountType?.trimmingCharacters(in: .whitespacesAndNewlines), !auto.isEmpty {
-            return true
-        }
-        let activeName: String
+    var repCounterName: String? {
+        guard !isResting, let ex = currentExercise else { return nil }
         switch ex.type {
-        case .reps, .pyramid:
-            activeName = ex.name
+        case .reps, .pyramid: return ex.name
         case .superset, .emom, .circuit:
-            guard let sub = currentSubExercise else { return false }
-            if sub.type.isDurationBased {
-                return false
-            }
-            activeName = sub.name
-        case .isometry, .cardio:
-            return false
+            guard let sub = currentSubExercise, !sub.type.isDurationBased else { return nil }
+            return sub.name
+        case .isometry, .cardio: return nil
         }
-        return RepExerciseProfile.inferSupported(from: activeName) != nil
     }
+
+    var repCounterProfile: RepExerciseProfile? {
+        guard let name = repCounterName else { return nil }
+        switch currentExercise?.autoCountType?.lowercased() {
+        case "pushups": return .pushup
+        case "pullups": return .pullCurl
+        case "squats": return .squat
+        default: return RepExerciseProfile.inferSupported(from: name)
+        }
+    }
+
+    var canUseRepCounter: Bool { repCounterProfile != nil }
 
     var currentTargetRepsForRepCounter: Int {
         guard let ex = currentExercise else { return 0 }
@@ -1333,6 +980,7 @@ final class ActiveWorkoutStore {
     }
 
     func handleVoiceCommand(_ command: WorkoutVoiceCommand) {
+        guard !isCompleted, !isSavingWorkout, pendingMaxRecordRequest == nil else { return }
         switch command {
         case .completePrimary:
             completePrimaryAction()
@@ -1384,7 +1032,8 @@ final class ActiveWorkoutStore {
 
     // MARK: - Live Activity
 
-    private func startOrUpdateLiveActivity(forceStart: Bool = false) {
+    func startOrUpdateLiveActivity(forceStart: Bool = false) {
+        guard started, !isCompleted, !isSavingWorkout else { return }
         let state = buildLiveActivityState()
         if forceStart || !hasStartedLiveActivity {
             hasStartedLiveActivity = true
@@ -1402,7 +1051,7 @@ final class ActiveWorkoutStore {
                 subtitle: "Prossimo: \(preview.title)",
                 phase: .rest,
                 timerEndDate: restEndDate,
-                isPaused: false,
+                isPaused: isRestPaused,
                 progressFraction: overallProgressFraction
             )
         }
@@ -1436,13 +1085,13 @@ final class ActiveWorkoutStore {
         )
     }
 
-    private func remainingSeconds(until endDate: Date) -> Int {
+    func remainingSeconds(until endDate: Date) -> Int {
         max(0, Int(ceil(endDate.timeIntervalSinceNow)))
     }
 }
 
-private extension Array {
-    subscript(safe index: Int) -> Element? {
+extension Array {
+    fileprivate subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
     }
 }

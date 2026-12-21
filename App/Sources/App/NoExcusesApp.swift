@@ -2,14 +2,7 @@ import SwiftUI
 
 @main
 struct NoExcusesApp: App {
-    @Environment(\.scenePhase) private var scenePhase
-
     @State private var authStore = AuthStore()
-    @State private var homeStore = HomeStore()
-    @State private var schedeStore = SchedeStore()
-    @State private var historyStore = HistoryStore()
-    @State private var syncManager = WorkoutSyncManager()
-    @State private var networkMonitor = NetworkMonitor.shared
 
     var body: some Scene {
         WindowGroup {
@@ -19,46 +12,9 @@ struct NoExcusesApp: App {
                 } else if authStore.isLoading {
                     SplashLoadingView()
                 } else if authStore.isAuthenticated, let userId = authStore.userId {
-                    MainTabView(userId: userId)
+                    AccountView(userId: userId)
+                        .id(userId)
                         .environment(authStore)
-                        .environment(homeStore)
-                        .environment(schedeStore)
-                        .environment(historyStore)
-                        .environment(syncManager)
-                        .environment(networkMonitor)
-                        .task(id: userId) {
-                            networkMonitor.onReconnect = {
-                                Task {
-                                    await syncManager.syncAll(
-                                        userId: userId,
-                                        schedeStore: schedeStore,
-                                        homeStore: homeStore,
-                                        historyStore: historyStore
-                                    )
-                                }
-                            }
-                            schedeStore.loadLocalFirst(userId: userId)
-                            historyStore.loadLocalFirst(userId: userId)
-                            await WorkoutAudioManager.shared.syncFromCloud()
-                            await syncManager.syncAll(
-                                userId: userId,
-                                schedeStore: schedeStore,
-                                homeStore: homeStore,
-                                historyStore: historyStore
-                            )
-                        }
-                        .onChange(of: scenePhase) { _, phase in
-                            if phase == .active {
-                                Task {
-                                    await syncManager.syncAll(
-                                        userId: userId,
-                                        schedeStore: schedeStore,
-                                        homeStore: homeStore,
-                                        historyStore: historyStore
-                                    )
-                                }
-                            }
-                        }
                 } else {
                     AuthView()
                         .environment(authStore)
@@ -67,6 +23,46 @@ struct NoExcusesApp: App {
             .preferredColorScheme(.dark)
             .tint(AppTheme.accent)
         }
+    }
+}
+
+// Tutti gli store con dati personali hanno la durata della sessione.
+private struct AccountView: View {
+    let userId: String
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(AuthStore.self) private var authStore
+    @State private var homeStore = HomeStore()
+    @State private var schedeStore = SchedeStore()
+    @State private var historyStore = HistoryStore()
+    @State private var syncManager = WorkoutSyncManager()
+    @State private var networkMonitor = NetworkMonitor.shared
+
+    var body: some View {
+        MainTabView(userId: userId)
+            .environment(homeStore)
+            .environment(schedeStore)
+            .environment(historyStore)
+            .environment(syncManager)
+            .environment(networkMonitor)
+            .task {
+                schedeStore.loadLocalFirst(userId: userId)
+                await historyStore.loadLocalFirst(userId: userId)
+                homeStore.updateDashboard(
+                    userId: userId, history: historyStore.runs, schede: schedeStore.schede, folderState: schedeStore.folderState)
+                await WorkoutAudioManager.shared.syncFromCloud()
+                await sync()
+            }
+            .onChange(of: networkMonitor.isOnline) { _, online in
+                if online { Task { await sync() } }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await sync() } }
+            }
+    }
+
+    private func sync() async {
+        guard authStore.userId == userId, !Task.isCancelled else { return }
+        await syncManager.syncAll(userId: userId, schedeStore: schedeStore, homeStore: homeStore, historyStore: historyStore)
     }
 }
 

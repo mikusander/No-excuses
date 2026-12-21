@@ -36,7 +36,7 @@ enum FolderRepository {
         let folder = state.folders.first(where: { $0.id == folderId })
         let ordered: [Scheda]
         if let customOrder = folder?.schedeOrder, !customOrder.isEmpty {
-            let map = Dictionary(uniqueKeysWithValues: inFolder.map { (String($0.idScheda), $0) })
+            let map = Dictionary(inFolder.map { (String($0.idScheda), $0) }, uniquingKeysWith: { first, _ in first })
             var result: [Scheda] = customOrder.compactMap { map[$0] }
             let included = Set(result.map(\.idScheda))
             result.append(contentsOf: inFolder.filter { !included.contains($0.idScheda) })
@@ -67,7 +67,8 @@ enum FolderRepository {
         var state = loadState(userId: userId)
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              let idx = state.folders.firstIndex(where: { $0.id == folderId }) else {
+            let idx = state.folders.firstIndex(where: { $0.id == folderId })
+        else {
             return state
         }
         state.folders[idx].name = trimmed
@@ -131,8 +132,9 @@ enum FolderRepository {
 
     // MARK: - Sincronizzazione Cloud (user_metadata)
 
-    static func pushToCloud(userId: String) async {
-        guard let client = SupabaseManager.shared.client else { return }
+    @discardableResult
+    static func pushToCloud(userId: String) async -> Bool {
+        guard let client = SupabaseManager.shared.client else { return false }
         let state = loadState(userId: userId)
         do {
             let metadata: [String: AnyJSON] = [
@@ -141,21 +143,25 @@ enum FolderRepository {
                 "workout_deleted_folders": try encodeToAnyJSON(state.deletedFolderIds),
                 "workout_folder_assignment_meta": try encodeToAnyJSON(state.assignmentMeta),
             ]
+            guard client.auth.currentUser?.id.uuidString.lowercased() == userId else { return false }
             try await client.auth.update(user: UserAttributes(data: metadata))
+            return true
         } catch {
             #if DEBUG
-            print("[FolderRepository] Errore push su Supabase: \(error)")
+                print("[FolderRepository] Errore push su Supabase: \(error)")
             #endif
+            return false
         }
     }
 
-    @discardableResult
-    static func syncWithCloud(userId: String) async -> FolderLocalState {
-        let local = loadState(userId: userId)
-        guard let client = SupabaseManager.shared.client else { return local }
+    @MainActor
+    static func syncWithCloud(userId: String) async -> Bool {
+        guard let client = SupabaseManager.shared.client else { return false }
 
         do {
             let user = try await client.auth.user()
+            guard user.id.uuidString.lowercased() == userId else { return false }
+            let local = try AppGroupStore.read(FolderLocalState.self, fileName: fileName(for: userId)) ?? .empty
             let metadata = user.userMetadata
 
             let cloudFolders: [WorkoutFolder] = decodeFromAnyJSON(metadata["workout_folders"]) ?? []
@@ -193,12 +199,16 @@ enum FolderRepository {
             var mergedMeta: [String: FolderAssignmentMetaEntry] = [:]
 
             for schedaId in allSchedaIds {
-                let localEntry = local.assignmentMeta[schedaId] ?? local.assignments[schedaId].map {
-                    FolderAssignmentMetaEntry(folderId: $0, updatedAt: "")
-                }
-                let cloudEntry = cloudMeta[schedaId] ?? cloudAssignments[schedaId].map {
-                    FolderAssignmentMetaEntry(folderId: $0, updatedAt: "")
-                }
+                let localEntry =
+                    local.assignmentMeta[schedaId]
+                    ?? local.assignments[schedaId].map {
+                        FolderAssignmentMetaEntry(folderId: $0, updatedAt: "")
+                    }
+                let cloudEntry =
+                    cloudMeta[schedaId]
+                    ?? cloudAssignments[schedaId].map {
+                        FolderAssignmentMetaEntry(folderId: $0, updatedAt: "")
+                    }
 
                 let winner: FolderAssignmentMetaEntry?
                 if let l = localEntry, let c = cloudEntry {
@@ -219,8 +229,9 @@ enum FolderRepository {
 
                 guard let winner else { continue }
                 if let folderId = winner.folderId,
-                   !deletedSet.contains(folderId),
-                   validFolderIds.contains(folderId) {
+                    !deletedSet.contains(folderId),
+                    validFolderIds.contains(folderId)
+                {
                     mergedAssignments[schedaId] = folderId
                     if !winner.updatedAt.isEmpty {
                         mergedMeta[schedaId] = FolderAssignmentMetaEntry(folderId: folderId, updatedAt: winner.updatedAt)
@@ -237,24 +248,22 @@ enum FolderRepository {
                 deletedFolderIds: allDeleted
             )
 
-            saveState(merged, userId: userId)
+            try AppGroupStore.write(merged, fileName: fileName(for: userId))
 
             let cloudNeedsPush =
-                cloudFolders != mergedFolders ||
-                cloudAssignments != mergedAssignments ||
-                Set(cloudDeleted) != Set(allDeleted) ||
-                cloudMeta != mergedMeta
+                cloudFolders != mergedFolders || cloudAssignments != mergedAssignments || Set(cloudDeleted) != Set(allDeleted)
+                || cloudMeta != mergedMeta
 
             if cloudNeedsPush && (!mergedFolders.isEmpty || !allDeleted.isEmpty || !mergedMeta.isEmpty) {
-                await pushToCloud(userId: userId)
+                return await pushToCloud(userId: userId)
             }
 
-            return merged
+            return true
         } catch {
             #if DEBUG
-            print("[FolderRepository] Errore sync con Supabase: \(error)")
+                print("[FolderRepository] Errore sync con Supabase: \(error)")
             #endif
-            return local
+            return false
         }
     }
 

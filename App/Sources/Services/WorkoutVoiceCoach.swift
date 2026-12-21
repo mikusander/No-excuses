@@ -268,36 +268,29 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
         delayedSpeakTask?.cancel()
         delayedSpeakTask = nil
 
-        if delay > 0.01 {
-            hasPendingSpeech = true
-            let ns = UInt64(delay * 1_000_000_000)
-            delayedSpeakTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: ns)
-                guard !Task.isCancelled, let self else { return }
-                self.hasPendingSpeech = false
-                self.performSpeak(trimmed, interrupt: interrupt)
+        hasPendingSpeech = true
+        delayedSpeakTask = Task { [weak self] in
+            if delay > 0 {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             }
-        } else {
-            hasPendingSpeech = false
-            performSpeak(trimmed, interrupt: interrupt)
+            guard !Task.isCancelled, let self else { return }
+            do {
+                try await WorkoutAudioSession.shared.activate(recording: WorkoutAudioManager.shared.isVoiceRecognitionActive)
+            } catch {
+                #if DEBUG
+                    print("[WorkoutVoiceCoach] Errore AVAudioSession: \(error)")
+                #endif
+            }
+            guard !Task.isCancelled else {
+                WorkoutAudioManager.shared.restoreExternalAudio()
+                return
+            }
+            self.hasPendingSpeech = false
+            self.performSpeak(trimmed, interrupt: interrupt)
         }
     }
 
     private func performSpeak(_ text: String, interrupt: Bool) {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            if WorkoutAudioManager.shared.isVoiceRecognitionActive {
-                try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .mixWithOthers])
-            } else {
-                try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
-            }
-            try session.setActive(true)
-        } catch {
-            #if DEBUG
-            print("[WorkoutVoiceCoach] Errore AVAudioSession: \(error)")
-            #endif
-        }
-
         if interrupt && (synthesizer.isSpeaking || synthesizer.isPaused) {
             synthesizer.stopSpeaking(at: .immediate)
         }
@@ -319,7 +312,7 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
             "eloquence", "novelty", "eddy", "flo", "grandma", "grandpa",
             "reed", "rocko", "sandy", "shelley", "albert", "badnews",
             "bahh", "bells", "boing", "bubbles", "cellos", "goodnews",
-            "jester", "organ", "superstar", "trinoids", "whisper", "wobble", "zarvox"
+            "jester", "organ", "superstar", "trinoids", "whisper", "wobble", "zarvox",
         ]
         let preferredNames = ["federica", "alice", "luca", "paola"]
 
@@ -364,8 +357,8 @@ final class WorkoutVoiceCoach: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func handleUtteranceEnded() {
-        isSpeaking = false
-        guard !hasPendingSpeech, !WorkoutAudioManager.shared.isVoiceRecognitionActive else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        isSpeaking = synthesizer.isSpeaking
+        guard !isSpeaking, !hasPendingSpeech, !WorkoutAudioManager.shared.isVoiceRecognitionActive else { return }
+        WorkoutAudioManager.shared.restoreExternalAudio()
     }
 }

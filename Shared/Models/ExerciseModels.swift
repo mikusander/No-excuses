@@ -354,10 +354,6 @@ func formatWeight(_ weightKg: Double?) -> String {
     guard let w = weightKg, w.isFinite, w > 0 else {
         return "Corpo libero"
     }
-    let formatter = NumberFormatter()
-    formatter.locale = Locale(identifier: "it_IT")
-    formatter.minimumFractionDigits = 0
-    formatter.maximumFractionDigits = 2
-    let formatted = formatter.string(from: NSNumber(value: w)) ?? "\(w)"
+    let formatted = w.formatted(.number.locale(Locale(identifier: "it_IT")).precision(.fractionLength(0...2)))
     return "\(formatted) kg"
 }

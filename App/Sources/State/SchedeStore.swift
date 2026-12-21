@@ -4,7 +4,10 @@ import Observation
 @MainActor
 @Observable
 final class SchedeStore {
-    var schede: [Scheda] = []
+    @ObservationIgnored private var revision: UInt = 0
+    var schede: [Scheda] = [] {
+        didSet { revision &+= 1 }
+    }
     var folderState: FolderLocalState = .empty
     var searchText: String = ""
     var selectedFolderId: String?
@@ -56,7 +59,11 @@ final class SchedeStore {
     }
 
     func loadLocalFirst(userId: String) {
-        self.schede = OfflineSchedeStore.load(userId: userId)
+        let cached = OfflineSchedeStore.load(userId: userId)
+        do { schede = try WorkoutSyncManager.pending(userId).applying(to: cached) } catch {
+            schede = cached
+            errorMessage = "Impossibile leggere le modifiche locali."
+        }
         self.folderState = FolderRepository.loadState(userId: userId)
     }
 
@@ -73,17 +80,22 @@ final class SchedeStore {
             isSyncing = false
         }
 
+        let baseline = revision
         async let foldersTask = FolderRepository.syncWithCloud(userId: userId)
         do {
             let remoteSchede = try await WorkoutSaveRepository.fetchAllSchede(userId: userId)
-            OfflineSchedeStore.saveAll(remoteSchede, userId: userId)
-            self.schede = remoteSchede
-        } catch {
-            if schede.isEmpty {
-                errorMessage = "Impossibile scaricare le schede dal cloud. Verifica la connessione."
+            if baseline == revision {
+                let pending = try WorkoutSyncManager.pending(userId)
+                OfflineSchedeStore.saveAll(remoteSchede, userId: userId)
+                self.schede = pending.applying(to: remoteSchede)
             }
+        } catch {
+            errorMessage = "Aggiornamento delle schede non riuscito. Verifica la connessione."
         }
-        self.folderState = await foldersTask
+        if await !foldersTask {
+            errorMessage = errorMessage ?? "Sincronizzazione delle cartelle incompleta."
+        }
+        folderState = FolderRepository.loadState(userId: userId)
     }
 
     // MARK: - Cartelle
@@ -117,185 +129,59 @@ final class SchedeStore {
 
     // MARK: - Schede
 
-    func duplicateScheda(_ source: Scheda, userId: String) async {
-        errorMessage = nil
+    func duplicateScheda(_ source: Scheda, userId: String, syncManager: WorkoutSyncManager) async {
+        let folder = FolderRepository.folderForScheda(schedaId: source.idScheda, state: folderState)
         do {
-            let copy = try await WorkoutSaveRepository.duplicateScheda(userId: userId, source: source)
-            if let folderId = FolderRepository.folderForScheda(schedaId: source.idScheda, state: folderState) {
-                folderState = FolderRepository.assignScheda(schedaId: copy.idScheda, to: folderId, userId: userId)
-                await FolderRepository.pushToCloud(userId: userId)
-            }
-            OfflineSchedeStore.upsert(copy, userId: userId)
-            schede.insert(copy, at: 0)
-            Haptics.success()
-        } catch {
-            Haptics.error()
-            errorMessage = "Errore durante la duplicazione: \(error.localizedDescription)"
-        }
+            _ = try await createScheda(
+                name: "\(source.nome) (Copia)", exercises: source.exercises,
+                folderId: folder, userId: userId, syncManager: syncManager)
+        } catch { errorMessage = error.localizedDescription }
     }
 
     func createScheda(
-        name: String,
-        exercises: [Exercise],
-        folderId: String?,
-        userId: String,
-        syncManager: WorkoutSyncManager
-    ) async -> (scheda: Scheda, syncedOnline: Bool) {
-        errorMessage = nil
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let indexedExercises = exercises.enumerated().map { idx, ex -> Exercise in
-            var copy = ex
-            copy.orderIndex = idx
-            return copy
-        }
-
-        if NetworkMonitor.shared.isOnline {
-            do {
-                let created = try await WorkoutSaveRepository.createScheda(
-                    userId: userId,
-                    name: trimmedName,
-                    exercises: indexedExercises
-                )
-                OfflineSchedeStore.upsert(created, userId: userId)
-                schede.insert(created, at: 0)
-                if let folderId, !folderId.isEmpty {
-                    folderState = FolderRepository.assignScheda(schedaId: created.idScheda, to: folderId, userId: userId)
-                    await FolderRepository.pushToCloud(userId: userId)
-                }
-                Haptics.success()
-                return (created, true)
-            } catch {
-                // Fallback offline se la chiamata cloud fallisce
-            }
-        }
-
-        let tempId = -max(1, Int(Date().timeIntervalSince1970 * 100) % 1_000_000_000)
-        let localScheda = Scheda(
-            idScheda: tempId,
-            nome: trimmedName,
-            dataCreazione: ISO8601DateFormatter.supabase.string(from: Date()),
-            exercises: indexedExercises
-        )
-        OfflineSchedeStore.upsert(localScheda, userId: userId)
-        schede.insert(localScheda, at: 0)
-        folderState = FolderRepository.assignScheda(schedaId: tempId, to: folderId, userId: userId)
-        syncManager.enqueueSchedaMutation(
-            PendingSchedaMutation(
-                userId: userId,
-                operation: .create,
-                localSchedaId: tempId,
-                scheda: localScheda,
-                folderId: folderId
-            )
-        )
-        Haptics.success()
-        return (localScheda, false)
+        name: String, exercises: [Exercise], folderId: String?, userId: String, syncManager: WorkoutSyncManager
+    ) async throws -> (scheda: Scheda, syncedOnline: Bool) {
+        let draft = Scheda(
+            idScheda: -Int.random(in: 1...Int.max), nome: name,
+            dataCreazione: ISO8601DateFormatter.supabase.string(from: Date()), exercises: exercises)
+        return try await saveEditedScheda(draft, folderId: folderId, userId: userId, syncManager: syncManager)
     }
 
     func saveEditedScheda(
-        _ updated: Scheda,
-        folderId: String?,
-        userId: String,
-        syncManager: WorkoutSyncManager
-    ) async -> (scheda: Scheda, syncedOnline: Bool) {
+        _ updated: Scheda, folderId: String?, userId: String, syncManager: WorkoutSyncManager
+    ) async throws -> (scheda: Scheda, syncedOnline: Bool) {
         errorMessage = nil
-        var normalized = updated
-        normalized.nome = updated.nome.trimmingCharacters(in: .whitespacesAndNewlines)
-        normalized.exercises = updated.exercises.enumerated().map { idx, ex -> Exercise in
-            var copy = ex
-            copy.orderIndex = idx
-            return copy
+        var draft = updated
+        draft.nome = draft.nome.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...100).contains(draft.nome.count), !draft.exercises.isEmpty else {
+            throw AppDataError.invalidData("Inserisci un nome di massimo 100 caratteri e almeno un esercizio.")
         }
-
-        folderState = FolderRepository.assignScheda(schedaId: normalized.idScheda, to: folderId, userId: userId)
-
-        if normalized.idScheda > 0 && NetworkMonitor.shared.isOnline {
-            do {
-                let refreshed = try await saveUpdatedScheda(normalized, userId: userId)
-                await FolderRepository.pushToCloud(userId: userId)
-                return (refreshed, true)
-            } catch {
-                // Fallback offline
-            }
-        }
-
-        OfflineSchedeStore.upsert(normalized, userId: userId)
-        if let idx = schede.firstIndex(where: { $0.idScheda == normalized.idScheda }) {
-            schede[idx] = normalized
-        } else {
-            schede.insert(normalized, at: 0)
-        }
-        syncManager.enqueueSchedaMutation(
-            PendingSchedaMutation(
-                userId: userId,
-                operation: normalized.idScheda < 0 ? .create : .update,
-                localSchedaId: normalized.idScheda,
-                scheda: normalized,
-                folderId: folderId
-            )
-        )
+        for index in draft.exercises.indices { draft.exercises[index].orderIndex = index }
+        let mutation = PendingSchedaMutation(
+            userId: userId,
+            operation: draft.idScheda < 0 ? .create : .update, localSchedaId: draft.idScheda,
+            scheda: draft, folderId: folderId)
+        let result = try await syncManager.submit(mutation)
+        let saved = result.scheda ?? draft
+        let place = schede.firstIndex(where: { $0.idScheda == draft.idScheda }) ?? 0
+        schede.removeAll { $0.idScheda == draft.idScheda || $0.idScheda == saved.idScheda }
+        schede.insert(saved, at: min(place, schede.count))
+        folderState = FolderRepository.loadState(userId: userId)
         Haptics.success()
-        return (normalized, false)
+        return (saved, result.synced)
     }
 
-    func deleteScheda(_ scheda: Scheda, userId: String, syncManager: WorkoutSyncManager? = nil) async {
+    func deleteScheda(_ scheda: Scheda, userId: String, syncManager: WorkoutSyncManager) async {
         errorMessage = nil
-
-        if scheda.idScheda < 0 {
-            OfflineSchedeStore.remove(schedaId: scheda.idScheda, userId: userId)
+        do {
+            let mutation = PendingSchedaMutation(userId: userId, operation: .delete, localSchedaId: scheda.idScheda)
+            _ = try await syncManager.submit(mutation)
             schede.removeAll { $0.idScheda == scheda.idScheda }
-            folderState = FolderRepository.cleanupDeletedScheda(schedaId: scheda.idScheda, userId: userId)
-            syncManager?.enqueueSchedaMutation(
-                PendingSchedaMutation(
-                    userId: userId,
-                    operation: .delete,
-                    localSchedaId: scheda.idScheda
-                )
-            )
+            folderState = FolderRepository.loadState(userId: userId)
             Haptics.warning()
-            return
-        }
-
-        if NetworkMonitor.shared.isOnline {
-            do {
-                try await WorkoutSaveRepository.deleteScheda(schedaId: scheda.idScheda)
-                OfflineSchedeStore.remove(schedaId: scheda.idScheda, userId: userId)
-                schede.removeAll { $0.idScheda == scheda.idScheda }
-                folderState = FolderRepository.cleanupDeletedScheda(schedaId: scheda.idScheda, userId: userId)
-                await FolderRepository.pushToCloud(userId: userId)
-                Haptics.warning()
-                return
-            } catch {
-                if let syncManager {
-                    OfflineSchedeStore.remove(schedaId: scheda.idScheda, userId: userId)
-                    schede.removeAll { $0.idScheda == scheda.idScheda }
-                    folderState = FolderRepository.cleanupDeletedScheda(schedaId: scheda.idScheda, userId: userId)
-                    syncManager.enqueueSchedaMutation(
-                        PendingSchedaMutation(
-                            userId: userId,
-                            operation: .delete,
-                            localSchedaId: scheda.idScheda
-                        )
-                    )
-                    Haptics.warning()
-                    return
-                }
-                Haptics.error()
-                errorMessage = "Impossibile eliminare la scheda: \(error.localizedDescription)"
-                return
-            }
-        } else if let syncManager {
-            OfflineSchedeStore.remove(schedaId: scheda.idScheda, userId: userId)
-            schede.removeAll { $0.idScheda == scheda.idScheda }
-            folderState = FolderRepository.cleanupDeletedScheda(schedaId: scheda.idScheda, userId: userId)
-            syncManager.enqueueSchedaMutation(
-                PendingSchedaMutation(
-                    userId: userId,
-                    operation: .delete,
-                    localSchedaId: scheda.idScheda
-                )
-            )
-            Haptics.warning()
+        } catch {
+            errorMessage = error.localizedDescription
+            Haptics.error()
         }
     }
 
@@ -317,19 +203,5 @@ final class SchedeStore {
             }
         }
         return matches
-    }
-
-    func saveUpdatedScheda(_ updated: Scheda, userId: String) async throws -> Scheda {
-        try await WorkoutSaveRepository.updateSchedaName(schedaId: updated.idScheda, name: updated.nome)
-        try await WorkoutSaveRepository.saveExercises(schedaId: updated.idScheda, exercises: updated.exercises)
-        let refreshed = try await WorkoutSaveRepository.fetchScheda(schedaId: updated.idScheda)
-        OfflineSchedeStore.upsert(refreshed, userId: userId)
-        if let idx = schede.firstIndex(where: { $0.idScheda == refreshed.idScheda }) {
-            schede[idx] = refreshed
-        } else {
-            schede.insert(refreshed, at: 0)
-        }
-        Haptics.success()
-        return refreshed
     }
 }

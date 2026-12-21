@@ -4,6 +4,7 @@ struct SchedaPreviewSheet: View {
     let userId: String
 
     @Environment(SchedeStore.self) private var schedeStore
+    @Environment(WorkoutSyncManager.self) private var syncManager
     @Environment(HomeStore.self) private var homeStore
     @Environment(HistoryStore.self) private var historyStore
     @Environment(\.dismiss) private var dismiss
@@ -15,7 +16,7 @@ struct SchedaPreviewSheet: View {
     @State private var editingIndex: Int?
     @State private var transitionRestEditingIndex: Int?
     @State private var isFullEditorPresented = false
-    @State private var isWorkoutPlaceholderPresented = false
+    @State private var isWorkoutPresented = false
 
     init(userId: String, initialScheda: Scheda) {
         self.userId = userId
@@ -57,11 +58,13 @@ struct SchedaPreviewSheet: View {
                                         HStack(spacing: 6) {
                                             Image(systemName: exercise.transitionRestSeconds > 0 ? "clock.fill" : "plus.circle")
                                                 .foregroundStyle(exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText)
-                                            Text(exercise.transitionRestSeconds > 0
-                                                 ? "Pausa tra esercizi: \(formatDuration(exercise.transitionRestSeconds))"
-                                                 : "Aggiungi pausa tra esercizi")
-                                                .font(.caption.monospacedDigit().weight(.semibold))
-                                                .foregroundStyle(exercise.transitionRestSeconds > 0 ? .white : AppTheme.subtleText)
+                                            Text(
+                                                exercise.transitionRestSeconds > 0
+                                                    ? "Pausa tra esercizi: \(formatDuration(exercise.transitionRestSeconds))"
+                                                    : "Aggiungi pausa tra esercizi"
+                                            )
+                                            .font(.caption.monospacedDigit().weight(.semibold))
+                                            .foregroundStyle(exercise.transitionRestSeconds > 0 ? .white : AppTheme.subtleText)
                                         }
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 7)
@@ -85,11 +88,12 @@ struct SchedaPreviewSheet: View {
                     .padding(.bottom, 100)
                 }
             }
+            .interactiveDismissDisabled(isSaving)
             .navigationTitle(draftScheda.nome)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Chiudi") { dismiss() }
+                    Button("Chiudi") { dismiss() }.disabled(isSaving)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -97,20 +101,7 @@ struct SchedaPreviewSheet: View {
                     } label: {
                         Label("Modifica", systemImage: "pencil")
                     }
-                }
-                if hasUnsavedChanges {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button {
-                            Task { await saveChanges() }
-                        } label: {
-                            if isSaving {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text("Salva").bold()
-                            }
-                        }
-                        .disabled(isSaving)
-                    }
+                    .disabled(isSaving)
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -131,7 +122,7 @@ struct SchedaPreviewSheet: View {
 
                         Button {
                             Haptics.medium()
-                            isWorkoutPlaceholderPresented = true
+                            isWorkoutPresented = true
                         } label: {
                             Label("Inizia Allenamento", systemImage: "play.fill")
                                 .font(.headline.weight(.bold))
@@ -139,16 +130,18 @@ struct SchedaPreviewSheet: View {
                                 .frame(height: 36)
                         }
                         .applePrimaryButtonStyle()
-                        .disabled(draftScheda.exercises.isEmpty)
+                        .disabled(isSaving || draftScheda.exercises.isEmpty)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
-            .sheet(isPresented: Binding(
-                get: { editingIndex != nil },
-                set: { if !$0 { editingIndex = nil } }
-            )) {
+            .sheet(
+                isPresented: Binding(
+                    get: { editingIndex != nil },
+                    set: { if !$0 { editingIndex = nil } }
+                )
+            ) {
                 if let idx = editingIndex, draftScheda.exercises.indices.contains(idx) {
                     ExerciseEditorSheet(
                         exercise: draftScheda.exercises[idx],
@@ -162,13 +155,16 @@ struct SchedaPreviewSheet: View {
                     }
                 }
             }
-            .sheet(isPresented: Binding(
-                get: { transitionRestEditingIndex != nil },
-                set: { if !$0 { transitionRestEditingIndex = nil } }
-            )) {
+            .sheet(
+                isPresented: Binding(
+                    get: { transitionRestEditingIndex != nil },
+                    set: { if !$0 { transitionRestEditingIndex = nil } }
+                )
+            ) {
                 if let idx = transitionRestEditingIndex,
-                   draftScheda.exercises.indices.contains(idx),
-                   draftScheda.exercises.indices.contains(idx + 1) {
+                    draftScheda.exercises.indices.contains(idx),
+                    draftScheda.exercises.indices.contains(idx + 1)
+                {
                     TransitionRestSheet(
                         fromExerciseName: draftScheda.exercises[idx].name,
                         toExerciseName: draftScheda.exercises[idx + 1].name,
@@ -192,16 +188,14 @@ struct SchedaPreviewSheet: View {
                     hasUnsavedChanges = false
                 }
             }
-            .fullScreenCover(isPresented: $isWorkoutPlaceholderPresented) {
+            .fullScreenCover(isPresented: $isWorkoutPresented) {
                 ActiveWorkoutView(userId: userId, scheda: draftScheda) {
-                    isWorkoutPlaceholderPresented = false
+                    isWorkoutPresented = false
                     Task {
-                        await homeStore.loadDashboard(
-                            userId: userId,
-                            schede: schedeStore.schede,
-                            folderState: schedeStore.folderState
-                        )
                         await historyStore.loadAndSync(userId: userId)
+                        homeStore.updateDashboard(
+                            userId: userId, history: historyStore.runs,
+                            schede: schedeStore.schede, folderState: schedeStore.folderState)
                     }
                     dismiss()
                 }
@@ -322,12 +316,14 @@ struct SchedaPreviewSheet: View {
     }
 
     private func saveChanges() async {
+        guard !isSaving else { return }
         errorMessage = nil
         isSaving = true
         defer { isSaving = false }
         do {
-            let refreshed = try await schedeStore.saveUpdatedScheda(draftScheda, userId: userId)
-            draftScheda = refreshed
+            let folder = FolderRepository.folderForScheda(schedaId: draftScheda.idScheda, state: schedeStore.folderState)
+            let saved = try await schedeStore.saveEditedScheda(draftScheda, folderId: folder, userId: userId, syncManager: syncManager)
+            draftScheda = saved.scheda
             hasUnsavedChanges = false
             homeStore.updateRecommendations(
                 schede: schedeStore.schede,

@@ -88,10 +88,12 @@ final class WorkoutAudioManager: NSObject {
     private var audioPlayer: AVAudioPlayer?
     @ObservationIgnored
     private var deactivateTask: Task<Void, Never>?
+    @ObservationIgnored private var beepTask: Task<Void, Never>?
 
     private override init() {
         if let raw = UserDefaults.standard.string(forKey: Self.modeKey),
-           let parsed = AudioMode(rawValue: raw) {
+            let parsed = AudioMode(rawValue: raw)
+        {
             self.audioMode = parsed
         } else if UserDefaults.standard.object(forKey: Self.legacyEnabledKey) != nil {
             self.audioMode = UserDefaults.standard.bool(forKey: Self.legacyEnabledKey) ? .full : .disabled
@@ -140,8 +142,9 @@ final class WorkoutAudioManager: NSObject {
     func syncFromCloud() async {
         guard let client = SupabaseManager.shared.client else { return }
         guard let session = try? await client.auth.session else { return }
-        if case let .string(raw)? = session.user.userMetadata["audio_mode"],
-           let parsed = AudioMode(rawValue: raw) {
+        if case .string(let raw)? = session.user.userMetadata["audio_mode"],
+            let parsed = AudioMode(rawValue: raw)
+        {
             audioMode = parsed
         }
     }
@@ -149,9 +152,11 @@ final class WorkoutAudioManager: NSObject {
     func saveAudioModeToCloud(_ mode: AudioMode, userId: String) async {
         audioMode = mode
         guard NetworkMonitor.shared.isOnline,
-              let client = SupabaseManager.shared.client else { return }
+            let client = SupabaseManager.shared.client
+        else { return }
 
         do {
+            guard client.auth.currentUser?.id.uuidString.lowercased() == userId else { return }
             try await client.auth.update(user: UserAttributes(data: ["audio_mode": .string(mode.rawValue)]))
             let update = ProfileAudioUpdate(
                 voiceAssistant: mode == .full,
@@ -164,7 +169,7 @@ final class WorkoutAudioManager: NSObject {
                 .execute()
         } catch {
             #if DEBUG
-            print("[WorkoutAudioManager] Errore sync audio_mode: \(error)")
+                print("[WorkoutAudioManager] Errore sync audio_mode: \(error)")
             #endif
         }
     }
@@ -175,16 +180,25 @@ final class WorkoutAudioManager: NSObject {
         guard let url = Bundle.main.url(forResource: "beep", withExtension: "wav") else { return }
         deactivateTask?.cancel()
 
-        do {
-            let session = AVAudioSession.sharedInstance()
-            if isVoiceRecognitionActive {
-                try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .mixWithOthers])
-            } else {
-                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .duckOthers])
+        beepTask?.cancel()
+        beepTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await WorkoutAudioSession.shared.activate(recording: self.isVoiceRecognitionActive)
+                guard !Task.isCancelled else { return }
+                self.playPreparedBeep(url: url, volume: volume)
+            } catch {
+                #if DEBUG
+                    print("[Audio] Segnale non disponibile: \(error)")
+                #endif
             }
-            try session.setActive(true)
+        }
+    }
 
-            let player = try AVAudioPlayer(contentsOf: url)
+    private func playPreparedBeep(url: URL, volume: Float) {
+        do {
+            let player = try audioPlayer ?? AVAudioPlayer(contentsOf: url)
+            player.currentTime = 0
             player.volume = volume
             player.prepareToPlay()
             player.play()
@@ -198,22 +212,42 @@ final class WorkoutAudioManager: NSObject {
             }
         } catch {
             #if DEBUG
-            print("[WorkoutAudioManager] Errore riproduzione beep: \(error)")
+                print("[WorkoutAudioManager] Errore riproduzione beep: \(error)")
             #endif
         }
     }
 
-    private func restoreExternalAudio() {
-        audioPlayer = nil
+    func restoreExternalAudio() {
+        guard audioPlayer?.isPlaying != true else { return }
         // FIX: non disattivare mai la sessione audio mentre parla il Coach Vocale o è attivo il microfono!
         guard !isVoiceRecognitionActive,
-              !WorkoutVoiceCoach.shared.isSpeaking,
-              !WorkoutVoiceCoach.shared.hasPendingSpeech else { return }
+            !WorkoutVoiceCoach.shared.isSpeaking,
+            !WorkoutVoiceCoach.shared.hasPendingSpeech
+        else { return }
+        Task { await WorkoutAudioSession.shared.deactivate() }
+    }
+}
+
+/// Serializza i cambi di categoria evitando chiamate AVAudioSession bloccanti sul MainActor.
+actor WorkoutAudioSession {
+    static let shared = WorkoutAudioSession()
+
+    func activate(recording: Bool) throws {
+        let session = AVAudioSession.sharedInstance()
+        if recording {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .mixWithOthers])
+        } else {
+            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
+        }
+        try session.setActive(true)
+    }
+
+    func deactivate() {
         do {
             try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         } catch {
             #if DEBUG
-            print("[WorkoutAudioManager] Errore ripristino sessione audio: \(error)")
+                print("[Audio] Ripristino non riuscito: \(error)")
             #endif
         }
     }

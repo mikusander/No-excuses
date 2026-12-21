@@ -12,10 +12,11 @@ enum AppConfiguration {
     static var supabaseURL: URL? {
         let raw = supabaseURLString
         guard !raw.isEmpty,
-              let url = URL(string: raw),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              url.host != nil else {
+            let url = URL(string: raw),
+            let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            url.host != nil
+        else {
             return nil
         }
         return url
@@ -27,10 +28,12 @@ enum AppConfiguration {
             return "Configurazione Supabase mancante: SUPABASE_URL non è presente nel bundle. Verifica i GitHub Secrets e rigenera l'IPA."
         }
         if supabaseURL == nil {
-            return "Configurazione Supabase non valida: SUPABASE_URL è malformato. Controlla il valore di SUPABASE_URL nei GitHub Secrets (deve iniziare con https://)."
+            return
+                "Configurazione Supabase non valida: SUPABASE_URL è malformato. Controlla il valore di SUPABASE_URL nei GitHub Secrets (deve iniziare con https://)."
         }
         if supabaseAnonKey.isEmpty {
-            return "Configurazione Supabase mancante: SUPABASE_ANON_KEY non è presente nel bundle. Verifica i GitHub Secrets e rigenera l'IPA."
+            return
+                "Configurazione Supabase mancante: SUPABASE_ANON_KEY non è presente nel bundle. Verifica i GitHub Secrets e rigenera l'IPA."
         }
         return nil
     }
@@ -39,7 +42,8 @@ enum AppConfiguration {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: key) as? String else {
             return ""
         }
-        let trimmed = raw
+        let trimmed =
+            raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
         // Ignora variabili xcconfig non espanse

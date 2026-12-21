@@ -15,11 +15,7 @@ struct MainTabView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) {
-                HomeView(
-                    userId: userId,
-                    onOpenSchede: { selectedTab = .schede },
-                    onOpenStorico: { selectedTab = .storico }
-                )
+                HomeView(userId: userId)
             }
 
             Tab("Schede", systemImage: "folder.fill", value: AppTab.schede) {

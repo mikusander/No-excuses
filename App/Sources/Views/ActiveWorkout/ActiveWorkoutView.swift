@@ -59,16 +59,6 @@ struct ActiveWorkoutView: View {
                 }
             }
 
-            if voiceCommands.isListening || voiceCommands.lastRecognizedCommand != nil {
-                VStack {
-                    voiceStatusPill
-                        .padding(.top, 56)
-                    Spacer()
-                }
-                .allowsHitTesting(false)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-
             if store.isSavingWorkout {
                 ZStack {
                     Color.black.opacity(0.65).ignoresSafeArea()
@@ -85,15 +75,23 @@ struct ActiveWorkoutView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if voiceCommands.isListening || voiceCommands.lastRecognizedCommand != nil {
+                voiceStatusPill.allowsHitTesting(false)
+            }
+        }
         .preferredColorScheme(.dark)
         .onAppear {
+            store.start()
             UIApplication.shared.isIdleTimerDisabled = true
-            voiceCommands.onCommand = { command in
-                store.handleVoiceCommand(command)
+            let session = store
+            voiceCommands.onCommand = { [weak session] command in
+                session?.handleVoiceCommand(command)
             }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            voiceCommands.onCommand = nil
             voiceCommands.stopListening()
         }
         .onChange(of: store.isCompleted) { _, completed in
@@ -103,15 +101,16 @@ struct ActiveWorkoutView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             store.handleScenePhaseChange(newPhase)
-            if newPhase != .active {
+            if newPhase == .background {
                 voiceCommands.stopListening()
             }
         }
         .sheet(isPresented: $isRepCounterPresented) {
             if let ex = store.currentExercise {
                 RepCounterSheet(
-                    exerciseName: ex.name,
-                    targetReps: store.currentTargetRepsForRepCounter
+                    exerciseName: store.repCounterName ?? ex.name,
+                    targetReps: store.currentTargetRepsForRepCounter,
+                    profile: store.repCounterProfile
                 ) { recordedReps in
                     store.completeSetFromRepCounter(recordedReps: recordedReps)
                 }
@@ -120,10 +119,12 @@ struct ActiveWorkoutView: View {
         .sheet(isPresented: $isOverviewPresented) {
             WorkoutOverviewSheet(store: store, schedeStore: schedeStore)
         }
-        .sheet(isPresented: Binding(
-            get: { noteSheetExerciseIndex != nil },
-            set: { if !$0 { noteSheetExerciseIndex = nil } }
-        )) {
+        .sheet(
+            isPresented: Binding(
+                get: { noteSheetExerciseIndex != nil },
+                set: { if !$0 { noteSheetExerciseIndex = nil } }
+            )
+        ) {
             if let idx = noteSheetExerciseIndex, store.scheda.exercises.indices.contains(idx) {
                 ExerciseNoteSheet(
                     exerciseName: store.scheda.exercises[idx].name,
@@ -133,10 +134,12 @@ struct ActiveWorkoutView: View {
                 }
             }
         }
-        .sheet(item: Binding(
-            get: { store.pendingMaxRecordRequest },
-            set: { if $0 == nil { store.dismissMaxPerformance() } }
-        )) { request in
+        .sheet(
+            item: Binding(
+                get: { store.pendingMaxRecordRequest },
+                set: { if $0 == nil { store.dismissMaxPerformance() } }
+            )
+        ) { request in
             MaxPerformanceSheet(request: request) { recorded in
                 store.confirmMaxPerformance(value: recorded)
             }
@@ -147,14 +150,29 @@ struct ActiveWorkoutView: View {
             titleVisibility: .visible
         ) {
             Button("Salva ed esci (riprendi più tardi)") {
-                store.saveAndExit()
-                onDismiss()
+                if store.saveAndExit() { onDismiss() }
             }
             Button("Abbandona allenamento", role: .destructive) {
                 store.abandonWorkout()
                 onDismiss()
             }
             Button("Continua allenamento", role: .cancel) {}
+        }
+        .alert(
+            "Attenzione",
+            isPresented: Binding(
+                get: { store.operationError != nil || voiceCommands.errorMessage != nil },
+                set: {
+                    if !$0 {
+                        store.operationError = nil
+                        voiceCommands.errorMessage = nil
+                    }
+                }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(store.operationError ?? voiceCommands.errorMessage ?? "")
         }
         .alert(
             store.currentExercise?.name ?? "Note Tecniche",

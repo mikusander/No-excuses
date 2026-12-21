@@ -61,7 +61,12 @@ struct WorkoutHistoryDetailView: View {
                             .frame(height: 36)
                     }
                     .applePrimaryButtonStyle()
-                    .disabled(run.exercisesSnapshot.isEmpty)
+                    .disabled(
+                        run.exercisesSnapshot.isEmpty
+                            && !schedeStore.schede.contains {
+                                $0.idScheda == run.idScheda && !$0.exercises.isEmpty
+                            }
+                    )
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                 }
@@ -102,12 +107,10 @@ struct WorkoutHistoryDetailView: View {
                     ActiveWorkoutView(userId: userId, scheda: scheda) {
                         repeatScheda = nil
                         Task {
-                            await homeStore.loadDashboard(
-                                userId: userId,
-                                schede: schedeStore.schede,
-                                folderState: schedeStore.folderState
-                            )
                             await historyStore.loadAndSync(userId: userId)
+                            homeStore.updateDashboard(
+                                userId: userId, history: historyStore.runs,
+                                schede: schedeStore.schede, folderState: schedeStore.folderState)
                         }
                     }
                     .environment(schedeStore)
@@ -140,9 +143,13 @@ struct WorkoutHistoryDetailView: View {
                         .font(.title2.weight(.bold))
                         .foregroundStyle(.white)
                     if let date = run.executionDate {
-                        Text(date.formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute().locale(Locale(identifier: "it_IT"))).capitalized)
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.subtleText)
+                        Text(
+                            date.formatted(
+                                .dateTime.weekday(.wide).day().month(.wide).year().hour().minute().locale(Locale(identifier: "it_IT"))
+                            ).capitalized
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.subtleText)
                     }
                 }
                 Spacer()
@@ -322,7 +329,7 @@ struct WorkoutHistoryDetailView: View {
             // Risultati registrati sui set MAX / completati
             if let records = exercise.completedSetsRecords, records.contains(where: { ($0 ?? 0) > 0 }) {
                 let items = records.enumerated().compactMap { idx, value -> String? in
-                    guard let v = value, v > 0 else { return nil }
+                    guard let v = value, WorkoutLimits.validRecord(v) else { return nil }
                     if exercise.type == .isometry || exercise.type == .cardio {
                         return "Set \(idx + 1): \(formatDuration(Int(v.rounded())))"
                     }
@@ -484,7 +491,7 @@ struct WorkoutHistoryDetailView: View {
         switch target {
         case .general:
             newGeneral = text
-        case let .exercise(index, _, _):
+        case .exercise(let index, _, _):
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 newExercises.removeValue(forKey: index)
@@ -507,140 +514,13 @@ struct WorkoutHistoryDetailView: View {
         do {
             try await historyStore.deleteRun(run, userId: userId)
             Haptics.success()
-            await homeStore.loadDashboard(
-                userId: userId,
-                schede: schedeStore.schede,
-                folderState: schedeStore.folderState
-            )
+            homeStore.updateDashboard(
+                userId: userId, history: historyStore.runs,
+                schede: schedeStore.schede, folderState: schedeStore.folderState)
             dismiss()
         } catch {
             Haptics.error()
             actionError = "Errore eliminazione: \(error.localizedDescription)"
-        }
-    }
-}
-
-// MARK: - Editor Note Post-Sessione
-
-private enum NoteEditorTarget: Identifiable {
-    case general(initialText: String)
-    case exercise(index: Int, exerciseName: String, initialText: String)
-
-    var id: String {
-        switch self {
-        case .general: return "general"
-        case let .exercise(index, _, _): return "exercise-\(index)"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .general: return "Note Scheda"
-        case .exercise: return "Nota Esercizio"
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .general: return "Aggiungi sensazioni, fatica o dettagli generali sulla sessione."
-        case let .exercise(index, name, _): return "\(index + 1). \(name)"
-        }
-    }
-
-    var initialText: String {
-        switch self {
-        case let .general(initialText): return initialText
-        case let .exercise(_, _, initialText): return initialText
-        }
-    }
-}
-
-private struct EditHistoryNoteSheet: View {
-    let title: String
-    let subtitle: String
-    let onSave: (String) async throws -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var text: String
-    @State private var isSaving = false
-    @State private var errorMessage: String?
-
-    init(
-        title: String,
-        subtitle: String,
-        initialText: String,
-        onSave: @escaping (String) async throws -> Void
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self._text = State(initialValue: initialText)
-        self.onSave = onSave
-    }
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                AppTheme.background.ignoresSafeArea()
-
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(AppTheme.subtleText)
-
-                    TextEditor(text: $text)
-                        .scrollContentBackground(.hidden)
-                        .foregroundStyle(.white)
-                        .padding(12)
-                        .frame(minHeight: 180)
-                        .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(AppTheme.cardBorder, lineWidth: 1)
-                        )
-
-                    if let errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.red)
-                    }
-
-                    Spacer()
-                }
-                .padding(16)
-            }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Annulla") { dismiss() }
-                        .disabled(isSaving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await submit() }
-                    } label: {
-                        if isSaving {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("Salva").bold()
-                        }
-                    }
-                    .disabled(isSaving)
-                }
-            }
-        }
-    }
-
-    private func submit() async {
-        isSaving = true
-        errorMessage = nil
-        defer { isSaving = false }
-        do {
-            try await onSave(text)
-            dismiss()
-        } catch {
-            Haptics.error()
-            errorMessage = "Salvataggio fallito: \(error.localizedDescription)"
         }
     }
 }

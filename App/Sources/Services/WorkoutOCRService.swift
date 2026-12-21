@@ -19,6 +19,23 @@ enum WorkoutOCRService {
         }
     }
 
+    static func recognizeText(data: Data) async throws -> String {
+        let image = try await Task.detached(priority: .userInitiated) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2800,
+            ]
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            else {
+                throw OCRError.invalidImage
+            }
+            return scaled
+        }.value
+        return try await recognizeText(from: UIImage(cgImage: image))
+    }
+
     static func recognizeText(from image: UIImage) async throws -> String {
         guard let cgImage = image.cgImage else {
             throw OCRError.invalidImage
@@ -80,7 +97,8 @@ enum WorkoutOCRService {
             }
         }
 
-        let lines = rows
+        let lines =
+            rows
             .sorted { $0.anchorY > $1.anchorY }
             .map { row in
                 row.items
@@ -93,8 +111,8 @@ enum WorkoutOCRService {
     }
 }
 
-private extension CGImagePropertyOrientation {
-    init(_ uiOrientation: UIImage.Orientation) {
+extension CGImagePropertyOrientation {
+    fileprivate init(_ uiOrientation: UIImage.Orientation) {
         switch uiOrientation {
         case .up: self = .up
         case .upMirrored: self = .upMirrored

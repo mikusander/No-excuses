@@ -4,6 +4,7 @@ import SwiftUI
 struct RepCounterSheet: View {
     let exerciseName: String
     let targetReps: Int
+    var profile: RepExerciseProfile? = nil
     let onConfirm: (Int) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -22,7 +23,7 @@ struct RepCounterSheet: View {
         ("leftHip", "leftKnee"),
         ("leftKnee", "leftAnkle"),
         ("rightHip", "rightKnee"),
-        ("rightKnee", "rightAnkle")
+        ("rightKnee", "rightAnkle"),
     ]
 
     var body: some View {
@@ -32,10 +33,13 @@ struct RepCounterSheet: View {
 
                 VStack(spacing: 14) {
                     // Selettore modalità
-                    Picker("Modalità", selection: Binding(
-                        get: { service.mode },
-                        set: { service.switchMode($0) }
-                    )) {
+                    Picker(
+                        "Modalità",
+                        selection: Binding(
+                            get: { service.mode },
+                            set: { service.switchMode($0) }
+                        )
+                    ) {
                         ForEach(RepCounterMode.allCases) { mode in
                             Text(mode.displayName).tag(mode)
                         }
@@ -176,17 +180,22 @@ struct RepCounterSheet: View {
                 }
             }
             .onAppear {
-                service.profile = RepExerciseProfile.infer(from: exerciseName)
+                service.profile = profile ?? RepExerciseProfile.infer(from: exerciseName)
                 service.targetReps = targetReps
-                service.onTargetReached = {
-                    let finalReps = service.repCount
-                    service.stop()
-                    onConfirm(finalReps)
-                    dismiss()
+                let counter = service
+                let confirm = onConfirm
+                let close = dismiss
+                service.onTargetReached = { [weak counter] in
+                    guard let counter, counter.isRunning else { return }
+                    let finalReps = counter.repCount
+                    counter.stop()
+                    confirm(finalReps)
+                    close()
                 }
                 service.start()
             }
             .onDisappear {
+                service.onTargetReached = nil
                 service.stop()
             }
         }

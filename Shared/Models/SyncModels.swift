@@ -28,6 +28,7 @@ struct PendingSchedaMutation: Identifiable, Codable, Equatable, Sendable {
     var folderId: String?
     var createdAt: Date
     var retryCount: Int
+    var remoteSchedaId: Int?
 
     init(
         id: String = UUID().uuidString.lowercased(),
@@ -47,5 +48,32 @@ struct PendingSchedaMutation: Identifiable, Codable, Equatable, Sendable {
         self.folderId = folderId
         self.createdAt = createdAt
         self.retryCount = retryCount
+    }
+}
+
+extension Array where Element == PendingSchedaMutation {
+    mutating func enqueue(_ mutation: PendingSchedaMutation) {
+        let previous = first { $0.localSchedaId == mutation.localSchedaId }
+        removeAll { $0.localSchedaId == mutation.localSchedaId }
+        if mutation.operation == .delete, previous?.operation == .create, previous?.remoteSchedaId == nil {
+            return
+        }
+        var pending = mutation
+        pending.remoteSchedaId = previous?.remoteSchedaId ?? mutation.remoteSchedaId
+        if previous?.operation == .create && mutation.operation == .update {
+            pending.operation = .create
+        }
+        append(pending)
+    }
+
+    func applying(to cached: [Scheda]) -> [Scheda] {
+        var result = cached
+        for mutation in self {
+            result.removeAll { $0.idScheda == mutation.localSchedaId || $0.idScheda == mutation.remoteSchedaId }
+            if mutation.operation != .delete, let scheda = mutation.scheda {
+                result.insert(scheda, at: 0)
+            }
+        }
+        return result
     }
 }

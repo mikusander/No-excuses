@@ -71,9 +71,9 @@ final class WorkoutNotificationManager: NSObject, UNUserNotificationCenterDelega
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
         center.add(request) { error in
             #if DEBUG
-            if let error {
-                print("[WorkoutNotificationManager] Errore scheduling: \(error)")
-            }
+                if let error {
+                    print("[WorkoutNotificationManager] Errore scheduling: \(error)")
+                }
             #endif
         }
     }

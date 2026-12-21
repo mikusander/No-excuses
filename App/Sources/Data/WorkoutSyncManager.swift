@@ -15,165 +15,148 @@ final class WorkoutSyncManager {
         pendingWorkoutsCount + pendingSchedeMutationsCount
     }
 
-    private func mutationsFileName(userId: String) -> String {
-        let safe = userId.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "pending_scheda_mutations_\(safe.isEmpty ? "guest" : safe).json"
+    @ObservationIgnored private var inFlight = Set<Int>()
+
+    private static func file(_ userId: String) -> String {
+        "pending_scheda_mutations_\(userId).json"
     }
 
-    func loadMutations(userId: String) -> [PendingSchedaMutation] {
-        AppGroupStore.load([PendingSchedaMutation].self, fileName: mutationsFileName(userId: userId)) ?? []
+    static func pending(_ userId: String) throws -> [PendingSchedaMutation] {
+        try AppGroupStore.read([PendingSchedaMutation].self, fileName: file(userId)) ?? []
     }
 
-    private func saveMutations(_ mutations: [PendingSchedaMutation], userId: String) {
-        if mutations.isEmpty {
-            AppGroupStore.delete(fileName: mutationsFileName(userId: userId))
-        } else {
-            AppGroupStore.save(mutations, fileName: mutationsFileName(userId: userId))
-        }
-        pendingSchedeMutationsCount = mutations.count
+    private func change(_ userId: String, _ body: (inout [PendingSchedaMutation]) -> Void) throws {
+        var queue = try Self.pending(userId)
+        body(&queue)
+        try AppGroupStore.write(queue, fileName: Self.file(userId))
+        pendingSchedeMutationsCount = queue.count
     }
 
     func refreshCounts(userId: String) {
         pendingWorkoutsCount = WorkoutRunRepository.pendingQueueCount(userId: userId)
-        pendingSchedeMutationsCount = loadMutations(userId: userId).count
+        do { pendingSchedeMutationsCount = try Self.pending(userId).count } catch { lastSyncError = "Coda delle schede non leggibile." }
     }
 
-    /// Accoda una mutazione offline con coalescing intelligente su schede create localmente (ID negativo).
-    func enqueueSchedaMutation(_ mutation: PendingSchedaMutation) {
-        var queue = loadMutations(userId: mutation.userId)
-
-        switch mutation.operation {
-        case .create:
-            queue.removeAll { $0.localSchedaId == mutation.localSchedaId }
-            queue.append(mutation)
-
-        case .update:
-            if let createIdx = queue.firstIndex(where: { $0.operation == .create && $0.localSchedaId == mutation.localSchedaId }) {
-                queue[createIdx].scheda = mutation.scheda
-                queue[createIdx].folderId = mutation.folderId
-            } else if let updateIdx = queue.firstIndex(where: { $0.operation == .update && $0.localSchedaId == mutation.localSchedaId }) {
-                queue[updateIdx].scheda = mutation.scheda
-                queue[updateIdx].folderId = mutation.folderId
-            } else {
-                queue.append(mutation)
-            }
-
-        case .delete:
-            if let createIdx = queue.firstIndex(where: { $0.operation == .create && $0.localSchedaId == mutation.localSchedaId }) {
-                // Scheda mai salita sul cloud: rimuove direttamente la creazione pendente
-                queue.remove(at: createIdx)
-            } else {
-                queue.removeAll { $0.localSchedaId == mutation.localSchedaId }
-                queue.append(mutation)
-            }
+    /// Registra l'intenzione prima di qualsiasi richiesta remota.
+    func submit(_ mutation: PendingSchedaMutation) async throws -> (scheda: Scheda?, synced: Bool) {
+        let userId = mutation.userId
+        guard !inFlight.contains(mutation.localSchedaId) else {
+            throw AppDataError.invalidData("Scheda in sincronizzazione. Riprova tra poco.")
         }
+        try change(userId) { $0.enqueue(mutation) }
+        guard let queued = try Self.pending(userId).first(where: { $0.id == mutation.id }) else {
+            OfflineSchedeStore.remove(schedaId: mutation.localSchedaId, userId: userId)
+            _ = FolderRepository.cleanupDeletedScheda(schedaId: mutation.localSchedaId, userId: userId)
+            return (nil, true)
+        }
+        if let scheda = queued.scheda {
+            _ = FolderRepository.assignScheda(schedaId: scheda.idScheda, to: queued.folderId, userId: userId)
+        } else {
+            _ = FolderRepository.cleanupDeletedScheda(schedaId: queued.localSchedaId, userId: userId)
+        }
+        guard NetworkMonitor.shared.isOnline else { return (queued.scheda, false) }
+        do { return (try await send(queued), true) } catch {
+            lastSyncError = error.localizedDescription
+            return (queued.scheda, false)
+        }
+    }
 
-        saveMutations(queue, userId: mutation.userId)
+    private func send(_ mutation: PendingSchedaMutation) async throws -> Scheda? {
+        let local = mutation.localSchedaId
+        let userId = mutation.userId
+        guard inFlight.insert(local).inserted else {
+            throw AppDataError.invalidData("Sincronizzazione in corso.")
+        }
+        defer { inFlight.remove(local) }
+        var result: Scheda?
+        if mutation.operation == .delete {
+            let remote = mutation.remoteSchedaId ?? local
+            if remote > 0 { try await WorkoutSaveRepository.deleteScheda(schedaId: remote) }
+            OfflineSchedeStore.remove(schedaId: local, userId: userId)
+            _ = FolderRepository.cleanupDeletedScheda(schedaId: local, userId: userId)
+        } else {
+            guard var draft = mutation.scheda, !draft.exercises.isEmpty else {
+                throw AppDataError.invalidData("Scheda in coda incompleta.")
+            }
+            let remote: Int
+            if mutation.operation == .create && mutation.remoteSchedaId == nil {
+                remote = try await WorkoutSaveRepository.createHeader(userId: userId, name: draft.nome)
+                try change(userId) { queue in
+                    if let index = queue.firstIndex(where: { $0.id == mutation.id }) {
+                        queue[index].remoteSchedaId = remote
+                    }
+                }
+            } else {
+                remote = mutation.remoteSchedaId ?? local
+                guard remote > 0 else { throw AppDataError.invalidData("Identificativo scheda non valido.") }
+                try await WorkoutSaveRepository.updateSchedaName(schedaId: remote, name: draft.nome)
+            }
+            try await WorkoutSaveRepository.saveExercises(schedaId: remote, exercises: draft.exercises)
+            draft.idScheda = remote
+            let saved = (try? await WorkoutSaveRepository.fetchScheda(schedaId: remote)) ?? draft
+            if remote != local {
+                let state = FolderRepository.loadState(userId: userId)
+                let folder = FolderRepository.folderForScheda(schedaId: local, state: state)
+                _ = FolderRepository.cleanupDeletedScheda(schedaId: local, userId: userId)
+                _ = FolderRepository.assignScheda(schedaId: remote, to: folder, userId: userId)
+                OfflineSchedeStore.remove(schedaId: local, userId: userId)
+            }
+            OfflineSchedeStore.upsert(saved, userId: userId)
+            result = saved
+        }
+        try change(userId) { $0.removeAll { $0.id == mutation.id } }
+        if !(await FolderRepository.pushToCloud(userId: userId)) {
+            lastSyncError = "Cartelle in attesa di sincronizzazione."
+        }
+        return result
     }
 
     func syncAll(
         userId: String,
         schedeStore: SchedeStore,
         homeStore: HomeStore,
-        historyStore: HistoryStore? = nil
+        historyStore: HistoryStore
     ) async {
         refreshCounts(userId: userId)
         guard !isSyncing else { return }
         guard NetworkMonitor.shared.isOnline else {
-            lastSyncError = nil
+            lastSyncError = "Connessione assente. Riproveremo al ritorno della rete."
             return
         }
-
         isSyncing = true
         lastSyncError = nil
         defer {
             isSyncing = false
             refreshCounts(userId: userId)
+            if totalPendingCount > 0 && lastSyncError == nil {
+                lastSyncError = "Alcuni elementi sono ancora in coda."
+            }
+            if lastSyncError == nil { lastSyncDate = Date() }
         }
 
-        // 1. Esegue mutazioni schede pendenti in ordine cronologico
-        let pending = loadMutations(userId: userId).sorted { $0.createdAt < $1.createdAt }
-        var remaining: [PendingSchedaMutation] = []
-        var firstError: String?
-
-        for var mutation in pending {
-            do {
-                switch mutation.operation {
-                case .create:
-                    guard let draftScheda = mutation.scheda else { continue }
-                    let created = try await WorkoutSaveRepository.createScheda(
-                        userId: userId,
-                        name: draftScheda.nome,
-                        exercises: draftScheda.exercises
-                    )
-                    OfflineSchedeStore.remove(schedaId: mutation.localSchedaId, userId: userId)
-                    OfflineSchedeStore.upsert(created, userId: userId)
-
-                    // Migra assegnazione cartella dall'ID locale negativo all'ID reale
-                    let state = FolderRepository.loadState(userId: userId)
-                    let targetFolder = mutation.folderId ?? FolderRepository.folderForScheda(schedaId: mutation.localSchedaId, state: state)
-                    _ = FolderRepository.cleanupDeletedScheda(schedaId: mutation.localSchedaId, userId: userId)
-                    if let targetFolder {
-                        _ = FolderRepository.assignScheda(schedaId: created.idScheda, to: targetFolder, userId: userId)
-                        await FolderRepository.pushToCloud(userId: userId)
-                    }
-
-                case .update:
-                    guard let updatedScheda = mutation.scheda else { continue }
-                    guard updatedScheda.idScheda > 0 else { continue }
-                    try await WorkoutSaveRepository.updateSchedaName(schedaId: updatedScheda.idScheda, name: updatedScheda.nome)
-                    try await WorkoutSaveRepository.saveExercises(schedaId: updatedScheda.idScheda, exercises: updatedScheda.exercises)
-                    if let refreshed = try? await WorkoutSaveRepository.fetchScheda(schedaId: updatedScheda.idScheda) {
-                        OfflineSchedeStore.upsert(refreshed, userId: userId)
-                    } else {
-                        OfflineSchedeStore.upsert(updatedScheda, userId: userId)
-                    }
-
-                case .delete:
-                    if mutation.localSchedaId > 0 {
-                        do {
-                            try await WorkoutSaveRepository.deleteScheda(schedaId: mutation.localSchedaId)
-                        } catch {
-                            let msg = error.localizedDescription.lowercased()
-                            if !msg.contains("not found") && !msg.contains("0 rows") {
-                                throw error
-                            }
+        do {
+            let ids = try Self.pending(userId).map(\.id)
+            for id in ids {
+                try Task.checkCancellation()
+                guard let mutation = try Self.pending(userId).first(where: { $0.id == id && $0.userId == userId }),
+                    !inFlight.contains(mutation.localSchedaId)
+                else { continue }
+                do { _ = try await send(mutation) } catch {
+                    lastSyncError = error.localizedDescription
+                    try change(userId) { queue in
+                        if let index = queue.firstIndex(where: { $0.id == id }) {
+                            queue[index].retryCount += 1
                         }
                     }
-                    OfflineSchedeStore.remove(schedaId: mutation.localSchedaId, userId: userId)
-                }
-            } catch {
-                mutation.retryCount += 1
-                remaining.append(mutation)
-                if firstError == nil {
-                    firstError = error.localizedDescription
                 }
             }
-        }
-
-        saveMutations(remaining, userId: userId)
-
-        // 2. Scarica/invia eventuali workout completati offline
-        _ = await WorkoutRunRepository.flushOfflineQueue(userId: userId)
-
-        // 3. Aggiorna cache schede, cartelle e dashboard (solo se non ci sono mutazioni create/update pendenti che verrebbero sovrascritte)
-        if remaining.isEmpty {
-            await schedeStore.loadAndSync(userId: userId)
-        } else {
-            schedeStore.loadLocalFirst(userId: userId)
-        }
-
-        await homeStore.loadDashboard(
-            userId: userId,
-            schede: schedeStore.schede,
-            folderState: schedeStore.folderState
-        )
-
-        if let historyStore {
-            await historyStore.loadAndSync(userId: userId)
-        }
-
-        lastSyncDate = Date()
-        lastSyncError = firstError
+        } catch { lastSyncError = error.localizedDescription }
+        do { try await WorkoutRunRepository.flushOfflineQueue(userId: userId) } catch { lastSyncError = error.localizedDescription }
+        guard !Task.isCancelled else { return }
+        await schedeStore.loadAndSync(userId: userId)
+        await historyStore.loadAndSync(userId: userId)
+        homeStore.updateDashboard(
+            userId: userId, history: historyStore.runs, schede: schedeStore.schede, folderState: schedeStore.folderState)
+        lastSyncError = lastSyncError ?? schedeStore.errorMessage ?? historyStore.errorMessage
     }
 }

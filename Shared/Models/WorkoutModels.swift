@@ -77,8 +77,8 @@ struct FolderLocalState: Codable, Equatable, Sendable {
 }
 
 struct WorkoutRunSummary: Identifiable, Codable, Equatable, Sendable {
-    var id: Int { idWorkout }
-    var idWorkout: Int
+    var id: String
+    var idWorkout: Int?
     var idScheda: Int?
     var workoutNameSnapshot: String?
     var dataEsecuzione: String
