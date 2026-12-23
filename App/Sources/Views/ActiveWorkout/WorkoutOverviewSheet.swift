@@ -453,7 +453,7 @@ struct WorkoutOverviewSheet: View {
             }
 
             if editMode == .inactive {
-                HStack(spacing: 8) {
+                VStack(spacing: 8) {
                     if !isCurrent {
                         Button {
                             store.jumpToExercise(index)
@@ -461,59 +461,42 @@ struct WorkoutOverviewSheet: View {
                         } label: {
                             Label("Vai", systemImage: "arrow.right")
                                 .font(.caption.weight(.bold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
                                 .background(AppTheme.accent.opacity(0.2), in: Capsule())
                                 .foregroundStyle(AppTheme.accent)
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
 
-                    Button {
-                        editingNoteIndex = index
-                    } label: {
-                        Label(store.hasNote(at: index) ? "Modifica" : "Nota", systemImage: "doc.text")
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(AppTheme.secondarySurface, in: Capsule())
-                            .foregroundStyle(.white)
-                    }
-                    .buttonStyle(.plain)
-
-                    if index < store.scheda.exercises.count - 1 {
+                    HStack(spacing: 8) {
                         Button {
-                            transitionRestEditingIndex = index
+                            editingNoteIndex = index
                         } label: {
-                            Image(systemName: exercise.transitionRestSeconds > 0 ? "clock.fill" : "clock")
+                            Label("Note", systemImage: store.hasNote(at: index) ? "doc.text.fill" : "doc.text")
                                 .font(.caption.weight(.bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(
-                                    exercise.transitionRestSeconds > 0
-                                        ? AppTheme.accent.opacity(0.18)
-                                        : AppTheme.secondarySurface,
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(AppTheme.secondarySurface, in: Capsule())
+                                .foregroundStyle(.white)
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Imposta pausa dopo \(exercise.name)")
-                    }
 
-                    Spacer()
-
-                    Button {
-                        editingExerciseIndex = index
-                    } label: {
-                        Label("Parametri", systemImage: "slider.horizontal.3")
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(isCurrent ? AppTheme.accent : AppTheme.secondarySurface, in: Capsule())
-                            .foregroundStyle(isCurrent ? .black : .white)
+                        Button {
+                            editingExerciseIndex = index
+                        } label: {
+                            Label("Parametri", systemImage: "slider.horizontal.3")
+                                .font(.caption.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(isCurrent ? AppTheme.accent : AppTheme.secondarySurface, in: Capsule())
+                                .foregroundStyle(isCurrent ? .black : .white)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }

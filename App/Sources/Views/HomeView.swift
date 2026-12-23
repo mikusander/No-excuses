@@ -20,7 +20,6 @@ struct HomeView: View {
     @State private var isReportPresented = false
     @State private var previewScheda: Scheda?
     @State private var resumedCheckpoint: ActiveWorkoutCheckpoint?
-    @State private var directLaunchScheda: Scheda?
     @State private var isNewSchedaEditorPresented = false
     @State private var hasNewSchedaDraft = false
     @State private var resumeError = false
@@ -106,13 +105,6 @@ struct HomeView: View {
             ) { box in
                 ActiveWorkoutView(userId: userId, checkpoint: box.value) {
                     resumedCheckpoint = nil
-                    refreshAfterWorkoutDismiss()
-                }
-                .environment(schedeStore)
-            }
-            .fullScreenCover(item: $directLaunchScheda) { scheda in
-                ActiveWorkoutView(userId: userId, scheda: scheda) {
-                    directLaunchScheda = nil
                     refreshAfterWorkoutDismiss()
                 }
                 .environment(schedeStore)
@@ -368,30 +360,17 @@ struct HomeView: View {
                         .lineLimit(1)
                 }
 
-                HStack(spacing: 10) {
-                    Button {
-                        Haptics.medium()
-                        directLaunchScheda = scheda
-                    } label: {
-                        Label("Avvia", systemImage: "play.fill")
-                            .font(.headline.weight(.bold))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: AppTheme.ButtonHeight.primary - 14)
-                    }
-                    .applePrimaryButtonStyle()
-                    .disabled(scheda.exercises.isEmpty)
-
-                    Button {
-                        Haptics.light()
-                        previewScheda = scheda
-                    } label: {
-                        Label("Anteprima", systemImage: "eye")
-                            .font(.subheadline.weight(.bold))
-                            .frame(minHeight: AppTheme.ButtonHeight.primary - 14)
-                            .padding(.horizontal, 6)
-                    }
-                    .appleSecondaryButtonStyle()
+                Button {
+                    Haptics.medium()
+                    previewScheda = scheda
+                } label: {
+                    Label("Avvia", systemImage: "play.fill")
+                        .font(.headline.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: AppTheme.ButtonHeight.primary - 14)
                 }
+                .applePrimaryButtonStyle()
+                .disabled(scheda.exercises.isEmpty)
             } else if schedeStore.isLoading || syncManager.isSyncing {
                 ProgressView("Caricamento schede…")
             } else if let error = schedeStore.errorMessage {

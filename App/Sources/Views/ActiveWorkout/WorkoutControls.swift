@@ -248,7 +248,7 @@ struct UpcomingRestCard: View {
                         .foregroundStyle(AppTheme.accentLight)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .liquidGlassPill(tint: AppTheme.accent)
+                        .liquidGlassPill()
                     }
                     .pressScaleButtonStyle()
                     .accessibilityLabel("Modifica carico prossimo set: \(details.weightLabel)")
@@ -338,12 +338,6 @@ struct WorkoutTimeline: View {
     let store: ActiveWorkoutStore
     let exercise: Exercise
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var editingSlot: Int?
-    @State private var input = ""
-
-    private var editable: Bool {
-        [.reps, .isometry, .cardio, .pyramid].contains(exercise.type)
-    }
 
     private func label(_ index: Int) -> String {
         let stride = store.timelineStride
@@ -374,7 +368,7 @@ struct WorkoutTimeline: View {
 
     var body: some View {
         let current = store.timelineIndex
-        if store.timelineCount > 1 || editable {
+        if store.timelineCount > 1 || (store.timelineCount == 1 && result(0) != nil) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
@@ -393,19 +387,13 @@ struct WorkoutTimeline: View {
                                 completed ? AppTheme.accent.opacity(0.32) : Color.clear
 
                             Button {
-                                if selected && editable {
-                                    input = result(index).map(String.init) ?? ""
-                                    editingSlot = index
-                                } else {
-                                    store.selectPosition(index)
-                                }
+                                store.selectPosition(index)
                             } label: {
                                 HStack(spacing: 5) {
                                     Text(label(index))
                                     if let value = result(index) {
                                         Text(timed(index) ? formatDuration(value) : "\(value) rep")
                                     }
-                                    if selected && editable { Image(systemName: "pencil") }
                                 }
                                 .font(.subheadline.monospacedDigit().bold())
                                 .foregroundStyle(foregroundColor)
@@ -417,10 +405,10 @@ struct WorkoutTimeline: View {
                                 )
                             }
                             .buttonStyle(.plain)
-                            .disabled(selected && !editable)
+                            .disabled(selected)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityValue(completed ? "Completato" : (selected ? "Attivo" : "Da eseguire"))
-                            .accessibilityHint(selected ? (editable ? "Modifica risultato" : "") : "Vai a questa posizione")
+                            .accessibilityHint(selected ? "" : "Vai a questa posizione")
                             .id(index)
                         }
                     }
@@ -437,27 +425,6 @@ struct WorkoutTimeline: View {
                 }
             }
             .id(exercise.id)
-            .alert(
-                "Risultato · " + label(editingSlot ?? current),
-                isPresented: Binding(
-                    get: { editingSlot != nil }, set: { if !$0 { editingSlot = nil } }
-                ), presenting: editingSlot
-            ) { slot in
-                TextField(timed(slot) ? "Secondi" : "Ripetizioni", text: $input).keyboardType(.numberPad)
-                Button("Salva") {
-                    if let value = WorkoutLimits.record(input) {
-                        store.editResult(value, exerciseID: exercise.id, slot: slot)
-                    }
-                }.disabled(WorkoutLimits.record(input) == nil)
-                if result(slot) != nil {
-                    Button("Rimuovi risultato", role: .destructive) {
-                        store.editResult(nil, exerciseID: exercise.id, slot: slot)
-                    }
-                }
-                Button("Annulla", role: .cancel) {}
-            } message: { slot in
-                Text(timed(slot) ? "Durata effettiva in secondi" : "Ripetizioni effettuate")
-            }
         }
     }
 }
