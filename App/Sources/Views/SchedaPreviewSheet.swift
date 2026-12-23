@@ -16,9 +16,12 @@ struct SchedaPreviewSheet: View {
     @State private var errorMessage: String?
     @State private var saveSuccessMessage: String?
     @State private var editingIndex: Int?
+    @State private var quickWeightIndex: Int?
     @State private var insertExerciseAtIndex: Int?
     @State private var transitionRestEditingIndex: Int?
     @State private var isFullEditorPresented = false
+    @State private var isUnsavedExitDialogPresented = false
+    @State private var isReplaceSessionDialogPresented = false
     @State private var activeLaunchPayload: PreviewLaunchPayload?
 
     init(userId: String, initialScheda: Scheda) {
@@ -28,6 +31,13 @@ struct SchedaPreviewSheet: View {
 
     private var isActiveCheckpoint: Bool {
         homeStore.activeCheckpoint?.schedaId == draftScheda.idScheda
+    }
+
+    private var otherActiveCheckpoint: ActiveWorkoutCheckpointMeta? {
+        guard let meta = homeStore.activeCheckpoint, meta.schedaId != draftScheda.idScheda else {
+            return nil
+        }
+        return meta
     }
 
     private var latestRunForScheda: WorkoutRunDetail? {
@@ -46,7 +56,6 @@ struct SchedaPreviewSheet: View {
             .dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "it_IT"))
         )
 
-        // Mappa legacy per nome univoco se l'ordine esercizi è cambiato dall'ultima volta
         var nameCounts: [String: Int] = [:]
         for ex in draftScheda.exercises {
             let key = WorkoutNoteParser.normalizeName(ex.name)
@@ -64,7 +73,11 @@ struct SchedaPreviewSheet: View {
         return (dateLabel, parsed.generalNote, parsed.exerciseNotesByIndex, byUniqueName)
     }
 
-    private func latestNote(for index: Int, exercise: Exercise, parsed: (dateLabel: String?, general: String, byIndex: [Int: String], byUniqueName: [String: String])) -> String? {
+    private func latestNote(
+        for index: Int,
+        exercise: Exercise,
+        parsed: (dateLabel: String?, general: String, byIndex: [Int: String], byUniqueName: [String: String])
+    ) -> String? {
         if let direct = parsed.byIndex[index], !direct.isEmpty {
             return direct
         }
@@ -83,23 +96,31 @@ struct SchedaPreviewSheet: View {
                 AppTheme.background.ignoresSafeArea()
 
                 ScrollView {
-                    VStack(spacing: 14) {
+                    VStack(spacing: 12) {
+                        summaryBar(lastDateLabel: notesInfo.dateLabel)
+
                         if let errorMessage {
                             Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                                 .font(.footnote.weight(.medium))
-                                .foregroundStyle(.red)
+                                .foregroundStyle(AppTheme.Semantic.danger)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12)
-                                .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .background(
+                                    AppTheme.Semantic.danger.opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                )
                         }
 
                         if let saveSuccessMessage {
                             Label(saveSuccessMessage, systemImage: "checkmark.circle.fill")
                                 .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(AppTheme.Semantic.success)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12)
-                                .background(Color.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .background(
+                                    AppTheme.Semantic.success.opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                )
                         }
 
                         if !notesInfo.general.isEmpty {
@@ -109,47 +130,27 @@ struct SchedaPreviewSheet: View {
                         ForEach(Array(draftScheda.exercises.enumerated()), id: \.element.id) { index, exercise in
                             let lastNote = latestNote(for: index, exercise: exercise, parsed: notesInfo)
 
-                            VStack(spacing: 10) {
+                            VStack(spacing: 8) {
                                 exerciseCard(index: index, exercise: exercise, lastSessionNote: lastNote)
 
-                                if index < draftScheda.exercises.count - 1 {
-                                    HStack(spacing: 8) {
-                                        Button {
-                                            Haptics.light()
-                                            transitionRestEditingIndex = index
-                                        } label: {
-                                            HStack(spacing: 6) {
-                                                Image(systemName: exercise.transitionRestSeconds > 0 ? "clock.fill" : "clock")
-                                                    .foregroundStyle(
-                                                        exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText
-                                                    )
-                                                Text(
-                                                    exercise.transitionRestSeconds > 0
-                                                        ? "Pausa: \(formatDuration(exercise.transitionRestSeconds))"
-                                                        : "Pausa tra es."
-                                                )
+                                // Separatore pulito: mostra la pausa SOLO se > 0
+                                if index < draftScheda.exercises.count - 1 && exercise.transitionRestSeconds > 0 {
+                                    Button {
+                                        Haptics.light()
+                                        transitionRestEditingIndex = index
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "clock.fill")
+                                                .foregroundStyle(AppTheme.accent)
+                                            Text("Pausa: \(formatDuration(exercise.transitionRestSeconds))")
                                                 .font(.caption.monospacedDigit().weight(.semibold))
-                                                .foregroundStyle(exercise.transitionRestSeconds > 0 ? .white : AppTheme.subtleText)
-                                            }
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 7)
-                                            .liquidGlassPill(tint: exercise.transitionRestSeconds > 0 ? AppTheme.accent : nil)
+                                                .foregroundStyle(.white)
                                         }
-                                        .buttonStyle(.plain)
-
-                                        Button {
-                                            Haptics.light()
-                                            insertExerciseAtIndex = index + 1
-                                        } label: {
-                                            Label("Aggiungi qui", systemImage: "plus")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(AppTheme.accentLight)
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 7)
-                                                .liquidGlassPill(tint: AppTheme.accent)
-                                        }
-                                        .buttonStyle(.plain)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .liquidGlassPill(tint: AppTheme.accent)
                                     }
+                                    .pressScaleButtonStyle()
                                 }
                             }
                         }
@@ -181,7 +182,7 @@ struct SchedaPreviewSheet: View {
                                         )
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .pressScaleButtonStyle()
                         .padding(.top, 4)
                     }
                     .padding(.horizontal, 16)
@@ -189,13 +190,19 @@ struct SchedaPreviewSheet: View {
                     .padding(.bottom, 108)
                 }
             }
-            .interactiveDismissDisabled(isSaving || isStartingWorkout)
+            .interactiveDismissDisabled(hasUnsavedChanges || isSaving || isStartingWorkout)
             .navigationTitle(draftScheda.nome)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Chiudi") { dismiss() }
-                        .disabled(isSaving || isStartingWorkout)
+                    Button("Chiudi") {
+                        if hasUnsavedChanges {
+                            isUnsavedExitDialogPresented = true
+                        } else {
+                            dismiss()
+                        }
+                    }
+                    .disabled(isSaving || isStartingWorkout)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -216,14 +223,18 @@ struct SchedaPreviewSheet: View {
                                 Text(isSaving && !isStartingWorkout ? "Salvataggio..." : "Salva")
                                     .font(.headline.weight(.bold))
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: 36)
+                                    .frame(minHeight: AppTheme.ButtonHeight.primary - 14)
                             }
                             .appleSecondaryButtonStyle()
                             .disabled(isSaving || isStartingWorkout)
                         }
 
                         Button {
-                            Task { await startOrResumeWorkout() }
+                            if otherActiveCheckpoint != nil {
+                                isReplaceSessionDialogPresented = true
+                            } else {
+                                Task { await startOrResumeWorkout() }
+                            }
                         } label: {
                             HStack(spacing: 6) {
                                 if isStartingWorkout {
@@ -241,7 +252,7 @@ struct SchedaPreviewSheet: View {
                                 .minimumScaleFactor(0.8)
                             }
                             .frame(maxWidth: .infinity)
-                            .frame(height: 36)
+                            .frame(minHeight: AppTheme.ButtonHeight.primary - 14)
                         }
                         .applePrimaryButtonStyle()
                         .disabled(isSaving || isStartingWorkout || draftScheda.exercises.isEmpty)
@@ -249,6 +260,55 @@ struct SchedaPreviewSheet: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
+            }
+            .confirmationDialog(
+                "Modifiche non salvate",
+                isPresented: $isUnsavedExitDialogPresented,
+                titleVisibility: .visible
+            ) {
+                Button("Salva e chiudi") {
+                    Task {
+                        if await saveChanges() {
+                            dismiss()
+                        }
+                    }
+                }
+                Button("Scarta modifiche", role: .destructive) {
+                    dismiss()
+                }
+                Button("Continua", role: .cancel) {}
+            }
+            .confirmationDialog(
+                "Hai già un allenamento in sospeso",
+                isPresented: $isReplaceSessionDialogPresented,
+                titleVisibility: .visible
+            ) {
+                Button("Sostituisci e avvia", role: .destructive) {
+                    WorkoutCheckpointStore.clear(userId: userId)
+                    homeStore.activeCheckpoint = nil
+                    Task { await startOrResumeWorkout() }
+                }
+                Button("Annulla", role: .cancel) {}
+            } message: {
+                if let other = otherActiveCheckpoint {
+                    Text("\"\(other.workoutName)\" è attualmente in sospeso. Avviando questa scheda la sessione precedente verrà scartata.")
+                }
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { quickWeightIndex != nil },
+                    set: { if !$0 { quickWeightIndex = nil } }
+                )
+            ) {
+                if let idx = quickWeightIndex, draftScheda.exercises.indices.contains(idx) {
+                    QuickWeightEditSheet(
+                        exerciseName: draftScheda.exercises[idx].name,
+                        initialWeightKg: draftScheda.exercises[idx].weightKg
+                    ) { updatedWeight in
+                        draftScheda.exercises[idx].weightKg = updatedWeight
+                        markDirty()
+                    }
+                }
             }
             .sheet(
                 isPresented: Binding(
@@ -341,6 +401,35 @@ struct SchedaPreviewSheet: View {
         }
     }
 
+    // MARK: - Barra Riepilogo
+
+    private func summaryBar(lastDateLabel: String?) -> some View {
+        HStack(spacing: 10) {
+            summaryChip(icon: "list.bullet", value: "\(draftScheda.exercises.count) es.")
+            summaryChip(icon: "square.stack.3d.up.fill", value: "\(draftScheda.totalSetsCount) serie")
+            if !draftScheda.estimatedDurationLabel.isEmpty {
+                summaryChip(icon: "clock.fill", value: draftScheda.estimatedDurationLabel, highlighted: true)
+            }
+            Spacer(minLength: 0)
+            if let lastDateLabel {
+                Text("Ultima: \(lastDateLabel)")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(AppTheme.subtleText)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .fitnessCard(cornerRadius: 18)
+    }
+
+    private func summaryChip(icon: String, value: String, highlighted: Bool = false) -> some View {
+        Label(value, systemImage: icon)
+            .font(.caption.monospacedDigit().weight(.bold))
+            .foregroundStyle(highlighted ? AppTheme.accentLight : .white)
+            .lineLimit(1)
+    }
+
     private func latestGeneralNoteCard(text: String, dateLabel: String?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -416,6 +505,33 @@ struct SchedaPreviewSheet: View {
                             editingIndex = index
                         } label: {
                             Label("Modifica esercizio", systemImage: "pencil")
+                        }
+
+                        if !exercise.type.isComplex {
+                            Button {
+                                quickWeightIndex = index
+                            } label: {
+                                Label("Modifica carico (kg)", systemImage: "scalemass")
+                            }
+                        }
+
+                        if index < draftScheda.exercises.count - 1 {
+                            Button {
+                                transitionRestEditingIndex = index
+                            } label: {
+                                Label(
+                                    exercise.transitionRestSeconds > 0
+                                        ? "Modifica pausa (\(formatDuration(exercise.transitionRestSeconds)))"
+                                        : "Imposta pausa dopo",
+                                    systemImage: "clock"
+                                )
+                            }
+                        }
+
+                        Button {
+                            insertExerciseAtIndex = index + 1
+                        } label: {
+                            Label("Aggiungi esercizio sotto", systemImage: "plus.circle")
                         }
 
                         Button {
@@ -504,12 +620,29 @@ struct SchedaPreviewSheet: View {
                 .padding(.leading, 34)
             }
 
-            // Peso e note per esercizi singoli
+            // Peso cliccabile (quick-edit) e note per esercizi singoli
             if !exercise.type.isComplex {
-                HStack(spacing: 12) {
-                    Label(formatWeight(exercise.weightKg), systemImage: "scalemass.fill")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.subtleText)
+                HStack(spacing: 10) {
+                    Button {
+                        Haptics.light()
+                        quickWeightIndex = index
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "scalemass.fill")
+                            Text(formatWeight(exercise.weightKg))
+                            Image(systemName: "pencil")
+                                .font(.system(size: 9, weight: .bold))
+                                .opacity(0.75)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.accentLight)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(AppTheme.accent.opacity(0.12), in: Capsule())
+                    }
+                    .pressScaleButtonStyle()
+                    .accessibilityLabel("Modifica carico per \(exercise.name): \(formatWeight(exercise.weightKg))")
+
                     if let note = exercise.instructionNote, !note.isEmpty {
                         Label(note, systemImage: "note.text")
                             .font(.caption)
@@ -687,8 +820,12 @@ struct SchedaPreviewSheet: View {
         defer { isStartingWorkout = false }
 
         if hasUnsavedChanges {
-            let ok = await saveChanges()
-            guard ok else { return }
+            let isPersistedScheda = draftScheda.idScheda > 0
+                && schedeStore.schede.contains { $0.idScheda == draftScheda.idScheda }
+            if isPersistedScheda {
+                let ok = await saveChanges()
+                guard ok else { return }
+            }
             activeLaunchPayload = .scheda(draftScheda)
             return
         }

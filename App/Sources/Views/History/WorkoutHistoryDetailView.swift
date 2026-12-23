@@ -85,6 +85,10 @@ struct WorkoutHistoryDetailView: View {
                                 )
                             }
 
+                            ShareLink(item: Self.shareableSessionSummary(run: run, stats: stats, parsed: parsed)) {
+                                Label("Condividi riepilogo", systemImage: "square.and.arrow.up")
+                            }
+
                             Button(role: .destructive) {
                                 isDeleteAlertPresented = true
                             } label: {
@@ -104,17 +108,8 @@ struct WorkoutHistoryDetailView: View {
                         try await saveNote(run: run, parsed: parsed, target: target, text: updatedText)
                     }
                 }
-                .fullScreenCover(item: $repeatScheda) { scheda in
-                    ActiveWorkoutView(userId: userId, scheda: scheda) {
-                        repeatScheda = nil
-                        Task {
-                            await historyStore.loadAndSync(userId: userId)
-                            homeStore.updateDashboard(
-                                userId: userId, history: historyStore.runs,
-                                schede: schedeStore.schede, folderState: schedeStore.folderState)
-                        }
-                    }
-                    .environment(schedeStore)
+                .sheet(item: $repeatScheda) { scheda in
+                    SchedaPreviewSheet(userId: userId, initialScheda: scheda)
                 }
                 .alert("Elimina sessione?", isPresented: $isDeleteAlertPresented) {
                     Button("Annulla", role: .cancel) {}
@@ -538,5 +533,47 @@ struct WorkoutHistoryDetailView: View {
             Haptics.error()
             actionError = "Errore eliminazione: \(error.localizedDescription)"
         }
+    }
+
+    static func shareableSessionSummary(
+        run: WorkoutRunDetail,
+        stats: (sets: Int, volumeKg: Double),
+        parsed: ParsedWorkoutNotes
+    ) -> String {
+        var lines: [String] = []
+        lines.append("No-Excuses — \(run.displayName)")
+        if let date = run.executionDate {
+            let formattedDate = date.formatted(
+                .dateTime.weekday(.wide).day().month(.wide).year().hour().minute().locale(Locale(identifier: "it_IT"))
+            ).capitalized
+            lines.append(formattedDate)
+        }
+        var meta: [String] = []
+        if let dur = run.durataTotaleSecondi, dur > 0 {
+            meta.append("Durata: \(formatDurationCompact(dur))")
+        }
+        meta.append("Esercizi: \(run.exercisesSnapshot.count)")
+        meta.append("Serie: \(stats.sets)")
+        if stats.volumeKg > 0 {
+            meta.append("Volume: \(PeriodicReportEngine.formatVolumeKg(stats.volumeKg))")
+        }
+        lines.append("• " + meta.joined(separator: " · "))
+
+        if !run.exercisesSnapshot.isEmpty {
+            lines.append("")
+            for (idx, ex) in run.exercisesSnapshot.enumerated() {
+                let name = ex.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "Esercizio \(idx + 1)" : ex.name
+                lines.append("\(idx + 1). \(name) — \(ex.summaryLine)")
+            }
+        }
+
+        let trimmedNote = parsed.generalNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedNote.isEmpty {
+            lines.append("")
+            lines.append("Note: \(trimmedNote)")
+        }
+
+        return lines.joined(separator: "\n")
     }
 }

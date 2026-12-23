@@ -31,6 +31,91 @@ struct Scheda: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+extension Scheda {
+    var totalSetsCount: Int {
+        exercises.reduce(0) { sum, ex in
+            switch ex.type {
+            case .pyramid:
+                return sum + max(1, ex.pyramidSteps?.count ?? 1)
+            case .emom:
+                return sum + max(1, ex.sets) * ex.effectiveEmomRounds
+            default:
+                return sum + max(1, ex.sets)
+            }
+        }
+    }
+
+    var estimatedDurationSeconds: Int {
+        var total = 0
+        for (index, ex) in exercises.enumerated() {
+            let sets = max(1, ex.sets)
+            let restBetweenSets = max(0, sets - 1) * max(0, ex.restSeconds)
+
+            switch ex.type {
+            case .reps:
+                let workPerSet = max(20, min(90, (ex.reps > 0 ? ex.reps : 12) * 3))
+                total += sets * workPerSet + restBetweenSets
+
+            case .isometry, .cardio:
+                let workPerSet = ex.durationSeconds > 0 ? ex.durationSeconds : 45
+                total += sets * workPerSet + restBetweenSets
+
+            case .emom:
+                total += sets * ex.effectiveEmomRounds * ex.effectiveEmomRoundDuration + restBetweenSets
+
+            case .superset, .circuit:
+                let subs = ex.subExercises ?? []
+                let roundWork: Int
+                if subs.isEmpty {
+                    roundWork = 35
+                } else {
+                    roundWork = subs.reduce(0) { acc, sub in
+                        if sub.type.isDurationBased {
+                            return acc + (sub.durationSeconds > 0 ? sub.durationSeconds : 40)
+                        }
+                        return acc + max(15, min(75, (sub.reps > 0 ? sub.reps : 10) * 3))
+                    }
+                }
+                total += sets * roundWork + restBetweenSets
+
+            case .pyramid:
+                let steps = ex.pyramidSteps ?? []
+                if steps.isEmpty {
+                    let work = max(20, min(90, (ex.reps > 0 ? ex.reps : 12) * 3))
+                    total += sets * work + restBetweenSets
+                } else {
+                    for (stepIdx, step) in steps.enumerated() {
+                        let work =
+                            step.type.isDurationBased
+                            ? (step.durationSeconds > 0 ? step.durationSeconds : 40)
+                            : max(15, min(75, (step.reps > 0 ? step.reps : 10) * 3))
+                        total += work
+                        if stepIdx < steps.count - 1 {
+                            total += max(0, step.restSeconds)
+                        }
+                    }
+                }
+            }
+
+            if index < exercises.count - 1 {
+                total += max(0, ex.transitionRestSeconds)
+            }
+        }
+        return total
+    }
+
+    var estimatedDurationLabel: String {
+        guard !exercises.isEmpty, estimatedDurationSeconds > 0 else { return "" }
+        let mins = max(1, Int((Double(estimatedDurationSeconds) / 60.0).rounded()))
+        if mins < 60 {
+            return "~\(mins) min"
+        }
+        let h = mins / 60
+        let rem = mins % 60
+        return rem == 0 ? "~\(h)h" : "~\(h)h \(rem)m"
+    }
+}
+
 /// Modello cartella con chiavi JSON identiche a `folderManager.ts` (`user_metadata.workout_folders`).
 struct WorkoutFolder: Identifiable, Codable, Equatable, Sendable {
     var id: String
@@ -110,6 +195,8 @@ struct ActiveWorkoutCheckpointMeta: Codable, Equatable, Sendable {
     var currentExerciseName: String? = nil
     var currentSetIndex: Int? = nil
     var totalSets: Int? = nil
+    var elapsedWorkoutSeconds: Int? = nil
+    var progressFraction: Double? = nil
 }
 
 extension ISO8601DateFormatter {
@@ -127,17 +214,23 @@ extension ISO8601DateFormatter {
 }
 
 enum SupabaseDateParser {
+    private static let isoWithFractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let isoStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+
     static func parse(_ string: String) -> Date? {
+        if let date = try? Date(string, strategy: isoWithFractionalStyle) {
+            return date
+        }
+        if let date = try? Date(string, strategy: isoStyle) {
+            return date
+        }
         if let date = ISO8601DateFormatter.supabase.date(from: string) {
             return date
         }
         if let date = ISO8601DateFormatter.supabaseNoFraction.date(from: string) {
             return date
         }
-        let fallback = DateFormatter()
-        fallback.locale = Locale(identifier: "en_US_POSIX")
-        fallback.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
-        return fallback.date(from: string)
+        return nil
     }
 
     static func localDayKey(from date: Date, calendar: Calendar = .current) -> String {

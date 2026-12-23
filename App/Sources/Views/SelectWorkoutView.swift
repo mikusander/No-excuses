@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Schermata dedicata "Scegli Scheda" (equivalente nativo iOS di `SelectWorkoutPage.tsx`).
+/// Schermata dedicata "Scegli Scheda" (card uniformi con `SchedeListView`, nessun Play ridondante).
 struct SelectWorkoutView: View {
     let userId: String
 
@@ -10,11 +10,28 @@ struct SelectWorkoutView: View {
     @Environment(WorkoutSyncManager.self) private var syncManager
 
     @State private var folderFilter: SchedeStore.FolderFilter = .all
+    @State private var sortOrder: SchedeStore.SortOrder = .recent
     @State private var searchText: String = ""
     @State private var previewScheda: Scheda?
-    @State private var resumedCheckpoint: ActiveWorkoutCheckpoint?
     @State private var isNewSchedaEditorPresented = false
-    @State private var resumeError = false
+
+    private var lastExecutionByScheda: [Int: Date] {
+        var map: [Int: Date] = [:]
+        for run in historyStore.runs {
+            guard let id = run.idScheda, let date = run.executionDate else { continue }
+            if let existing = map[id] {
+                if date > existing { map[id] = date }
+            } else {
+                map[id] = date
+            }
+        }
+        return map
+    }
+
+    private var isFilteringSpecificFolder: Bool {
+        if case .folder = folderFilter { return true }
+        return false
+    }
 
     private var filteredWorkouts: [Scheda] {
         let base: [Scheda]
@@ -28,19 +45,23 @@ struct SelectWorkoutView: View {
         }
 
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return base }
-        return base.filter { scheda in
-            if scheda.nome.lowercased().contains(query) { return true }
-            return scheda.exercises.contains { ex in
-                if ex.name.lowercased().contains(query) { return true }
-                return ex.subExercises?.contains { $0.name.lowercased().contains(query) } ?? false
+        let searched: [Scheda]
+        if query.isEmpty {
+            searched = base
+        } else {
+            searched = base.filter { scheda in
+                if scheda.nome.lowercased().contains(query) { return true }
+                return scheda.exercises.contains { ex in
+                    if ex.name.lowercased().contains(query) { return true }
+                    return ex.subExercises?.contains { $0.name.lowercased().contains(query) } ?? false
+                }
             }
         }
-    }
 
-    private var isFilteringSpecificFolder: Bool {
-        if case .folder = folderFilter { return true }
-        return false
+        if isFilteringSpecificFolder && query.isEmpty {
+            return searched
+        }
+        return schedeStore.sortedSchede(from: searched, lastExecutionDates: lastExecutionByScheda, sortOrder: sortOrder)
     }
 
     private var initialFolderForEditor: String? {
@@ -49,6 +70,9 @@ struct SelectWorkoutView: View {
     }
 
     var body: some View {
+        let lastDates = lastExecutionByScheda
+        let workouts = filteredWorkouts
+
         ZStack {
             AppTheme.background.ignoresSafeArea()
 
@@ -66,7 +90,7 @@ struct SelectWorkoutView: View {
                             folderFilterBar
                         }
 
-                        if filteredWorkouts.isEmpty {
+                        if workouts.isEmpty {
                             ContentUnavailableView(
                                 "Nessuna scheda trovata",
                                 systemImage: "folder",
@@ -74,9 +98,22 @@ struct SelectWorkoutView: View {
                             )
                             .padding(.top, 32)
                         } else {
-                            LazyVStack(spacing: 12) {
-                                ForEach(Array(filteredWorkouts.enumerated()), id: \.element.id) { index, scheda in
-                                    workoutRowCard(index: index, scheda: scheda)
+                            LazyVStack(spacing: 10) {
+                                ForEach(Array(workouts.enumerated()), id: \.element.id) { index, scheda in
+                                    SchedaRowCard(
+                                        scheda: scheda,
+                                        orderBadgeNumber: (isFilteringSpecificFolder
+                                            && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                            ? index + 1 : nil,
+                                        isActive: homeStore.activeCheckpoint?.schedaId == scheda.idScheda,
+                                        folderName: isFilteringSpecificFolder ? nil : schedeStore.folderName(for: scheda.idScheda),
+                                        lastExecutionDate: lastDates[scheda.idScheda],
+                                        onTap: { previewScheda = scheda }
+                                    ) {
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(AppTheme.subtleText.opacity(0.6))
+                                    }
                                 }
                             }
                         }
@@ -99,36 +136,33 @@ struct SelectWorkoutView: View {
         .navigationTitle("Seleziona Scheda")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $searchText, prompt: "Cerca scheda o esercizio")
+        .toolbar {
+            if !isFilteringSpecificFolder {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        ForEach(SchedeStore.SortOrder.allCases) { order in
+                            Button {
+                                Haptics.selection()
+                                sortOrder = order
+                            } label: {
+                                if sortOrder == order {
+                                    Label(order.title, systemImage: "checkmark")
+                                } else {
+                                    Text(order.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Ordina", systemImage: "arrow.up.arrow.down")
+                    }
+                }
+            }
+        }
         .sheet(item: $previewScheda) { scheda in
             SchedaPreviewSheet(userId: userId, initialScheda: scheda)
         }
         .sheet(isPresented: $isNewSchedaEditorPresented) {
             WorkoutEditorView(userId: userId, initialFolderId: initialFolderForEditor)
-        }
-        .fullScreenCover(
-            item: Binding(
-                get: { resumedCheckpoint.map { SelectCheckpointBox(value: $0) } },
-                set: { if $0 == nil { resumedCheckpoint = nil } }
-            )
-        ) { box in
-            ActiveWorkoutView(userId: userId, checkpoint: box.value) {
-                resumedCheckpoint = nil
-                Task {
-                    await historyStore.loadAndSync(userId: userId)
-                    homeStore.updateDashboard(
-                        userId: userId,
-                        history: historyStore.runs,
-                        schede: schedeStore.schede,
-                        folderState: schedeStore.folderState
-                    )
-                }
-            }
-            .environment(schedeStore)
-        }
-        .alert("Sessione non disponibile", isPresented: $resumeError) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Il salvataggio locale non è leggibile.")
         }
     }
 
@@ -152,7 +186,7 @@ struct SelectWorkoutView: View {
                 Label("Crea una scheda ora", systemImage: "plus")
                     .font(.headline.weight(.bold))
                     .frame(maxWidth: .infinity)
-                    .frame(height: 36)
+                    .frame(minHeight: AppTheme.ButtonHeight.primary - 14)
             }
             .applePrimaryButtonStyle()
             .padding(.top, 4)
@@ -210,7 +244,7 @@ struct SelectWorkoutView: View {
     ) -> some View {
         let isSelected = folderFilter == filter
         return Button {
-            Haptics.light()
+            Haptics.selection()
             folderFilter = filter
         } label: {
             HStack(spacing: 6) {
@@ -235,115 +269,7 @@ struct SelectWorkoutView: View {
             }
             .modifier(UnselectedGlassPill(isSelected: isSelected))
         }
-        .buttonStyle(.plain)
-    }
-
-    private func workoutRowCard(index: Int, scheda: Scheda) -> some View {
-        let isActive = homeStore.activeCheckpoint?.schedaId == scheda.idScheda
-        let folderName = isFilteringSpecificFolder ? nil : schedeStore.folderName(for: scheda.idScheda)
-
-        return HStack(spacing: 12) {
-            Button {
-                Haptics.light()
-                previewScheda = scheda
-            } label: {
-                HStack(spacing: 12) {
-                    if isFilteringSpecificFolder && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("#\(index + 1)")
-                            .font(.caption.monospacedDigit().weight(.black))
-                            .foregroundStyle(AppTheme.accent)
-                            .frame(width: 34, height: 34)
-                            .background(AppTheme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    } else {
-                        Image(systemName: "dumbbell.fill")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(AppTheme.accent)
-                            .frame(width: 44, height: 44)
-                            .background(AppTheme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(scheda.nome)
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-
-                            if isActive {
-                                HStack(spacing: 4) {
-                                    Circle()
-                                        .fill(AppTheme.accent)
-                                        .frame(width: 6, height: 6)
-                                    Text("In corso")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(AppTheme.accent)
-                                }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(AppTheme.accent.opacity(0.15), in: Capsule())
-                            }
-                        }
-
-                        HStack(spacing: 6) {
-                            Text("\(scheda.exercises.count) esercizi")
-                            if let formattedDate = formattedCreationDate(scheda.dataCreazione) {
-                                Text("· \(formattedDate)")
-                            }
-                            if let folderName {
-                                Text("·")
-                                Label(folderName, systemImage: "folder.fill")
-                                    .foregroundStyle(AppTheme.accentLight)
-                            }
-                        }
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.subtleText)
-                        .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                if isActive {
-                    Haptics.medium()
-                    if let checkpoint = WorkoutCheckpointStore.loadCheckpoint(userId: userId),
-                        checkpoint.scheda.idScheda == scheda.idScheda
-                    {
-                        resumedCheckpoint = checkpoint
-                    } else {
-                        previewScheda = scheda
-                    }
-                } else {
-                    Haptics.light()
-                    previewScheda = scheda
-                }
-            } label: {
-                Image(systemName: isActive ? "flame.fill" : "play.circle.fill")
-                    .font(.system(size: isActive ? 22 : 30, weight: .semibold))
-                    .foregroundStyle(isActive ? .black : AppTheme.accent)
-                    .frame(width: 44, height: 44)
-                    .background(
-                        isActive ? AppTheme.accent : AppTheme.accent.opacity(0.12),
-                        in: Circle()
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isActive ? "Riprendi \(scheda.nome)" : "Apri anteprima \(scheda.nome)")
-        }
-        .padding(14)
-        .fitnessCard(
-            cornerRadius: 22,
-            borderColor: isActive ? AppTheme.accent.opacity(0.45) : AppTheme.cardBorder
-        )
-    }
-
-    private func formattedCreationDate(_ iso: String) -> String? {
-        guard let date = SupabaseDateParser.parse(iso) else { return nil }
-        return date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "it_IT")))
+        .pressScaleButtonStyle()
     }
 }
 
@@ -357,9 +283,4 @@ private struct UnselectedGlassPill: ViewModifier {
             content.liquidGlassPill(interactive: false)
         }
     }
-}
-
-private struct SelectCheckpointBox: Identifiable {
-    let id = "select-active-checkpoint"
-    let value: ActiveWorkoutCheckpoint
 }

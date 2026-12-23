@@ -7,6 +7,7 @@ struct WorkoutHeader: View {
     let overview: () -> Void
     let note: () -> Void
     let counter: () -> Void
+    var onAudioModeCycled: (AudioMode) -> Void = { _ in }
     @Environment(\.dynamicTypeSize) private var typeSize
     private let audio = WorkoutAudioManager.shared
     @Environment(\.verticalSizeClass) private var verticalSize
@@ -14,14 +15,8 @@ struct WorkoutHeader: View {
     var body: some View {
         VStack(spacing: AppTheme.Spacing.tight) {
             LiquidGlassContainer(spacing: 8) {
-                HStack(spacing: AppTheme.Spacing.compact) {
-                    Button(action: exit) {
-                        Image(systemName: "xmark")
-                            .frame(width: AppTheme.touchSize, height: AppTheme.touchSize)
-                            .liquidGlassCircle()
-                    }
-                    .accessibilityLabel("Esci dall’allenamento")
-
+                ZStack {
+                    // Centro assoluto: pillola Panoramica
                     Button(action: overview) {
                         if typeSize.isAccessibilitySize && verticalSize != .compact {
                             Image(systemName: "list.bullet")
@@ -37,33 +32,46 @@ struct WorkoutHeader: View {
                     }
                     .accessibilityLabel("Panoramica")
                     .accessibilityValue("Esercizio \(store.currentExerciseIndex + 1) di \(store.scheda.exercises.count)")
-                    Spacer(minLength: 0)
-                    if typeSize.isAccessibilitySize {
-                        WorkoutTools(store: store, note: note, counter: counter)
-                    }
-                    if verticalSize == .compact { elapsed }
-                    HStack(spacing: 0) {
-                        Button {
-                            audio.cycleAudioMode()
-                        } label: {
-                            Image(systemName: audio.audioMode.systemImage)
-                                .foregroundStyle(audio.audioMode == .disabled ? AppTheme.subtleText : AppTheme.accent)
+
+                    // Estremità sinistra e destra
+                    HStack(spacing: AppTheme.Spacing.compact) {
+                        Button(action: exit) {
+                            Image(systemName: "xmark")
                                 .frame(width: AppTheme.touchSize, height: AppTheme.touchSize)
-                                .contentShape(Rectangle())
+                                .liquidGlassCircle()
                         }
-                        .accessibilityLabel("Modalità audio")
-                        .accessibilityValue(audio.audioMode.title)
-                        Button {
-                            voice.toggleListening()
-                        } label: {
-                            Image(systemName: voice.isListening ? "mic.fill" : "mic.slash")
-                                .foregroundStyle(voice.isListening ? .red : AppTheme.subtleText)
-                                .frame(width: AppTheme.touchSize, height: AppTheme.touchSize)
-                                .contentShape(Rectangle())
+                        .accessibilityLabel("Esci dall’allenamento")
+
+                        Spacer(minLength: 0)
+
+                        if typeSize.isAccessibilitySize {
+                            WorkoutTools(store: store, note: note, counter: counter)
                         }
-                        .accessibilityLabel(voice.isListening ? "Disattiva comandi vocali" : "Attiva comandi vocali")
+                        if verticalSize == .compact { elapsed }
+                        HStack(spacing: 0) {
+                            Button {
+                                audio.cycleAudioMode()
+                                onAudioModeCycled(audio.audioMode)
+                            } label: {
+                                Image(systemName: audio.audioMode.systemImage)
+                                    .foregroundStyle(audio.audioMode == .disabled ? AppTheme.subtleText : AppTheme.accent)
+                                    .frame(width: AppTheme.touchSize, height: AppTheme.touchSize)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Modalità audio")
+                            .accessibilityValue(audio.audioMode.title)
+                            Button {
+                                voice.toggleListening()
+                            } label: {
+                                Image(systemName: voice.isListening ? "mic.fill" : "mic.slash")
+                                    .foregroundStyle(voice.isListening ? AppTheme.Semantic.danger : AppTheme.subtleText)
+                                    .frame(width: AppTheme.touchSize, height: AppTheme.touchSize)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel(voice.isListening ? "Disattiva comandi vocali" : "Attiva comandi vocali")
+                        }
+                        .liquidGlassPill()
                     }
-                    .liquidGlassPill()
                 }
                 .buttonStyle(.plain)
                 .font(.subheadline.bold())
@@ -176,6 +184,128 @@ struct WorkoutTimerControls: View {
     }
 }
 
+/// Card condivisa "In arrivo" mostrata durante il recupero (Portrait & Landscape).
+struct UpcomingRestCard: View {
+    let details: ActiveWorkoutStore.UpcomingRestDetails
+    var compact: Bool = false
+    var onWeightTap: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 6 : 10) {
+            HStack(spacing: 8) {
+                Text(details.badge.uppercased())
+                    .font(.system(size: 10, weight: .black))
+                    .tracking(0.6)
+                    .foregroundStyle(AppTheme.Semantic.rest)
+
+                if let structureBadge = details.structureBadge {
+                    Text(structureBadge)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(AppTheme.secondarySurface, in: Capsule())
+                }
+
+                Spacer(minLength: 4)
+
+                if !details.positionLabel.isEmpty {
+                    Text(details.positionLabel)
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(AppTheme.subtleText)
+                        .lineLimit(1)
+                }
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(details.title)
+                        .font(compact ? .subheadline.weight(.bold) : .headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(compact ? 1 : 2)
+                    if !details.targetLabel.isEmpty {
+                        Text(details.targetLabel)
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(AppTheme.accentLight)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+
+                if details.canEditWeight {
+                    Button {
+                        Haptics.light()
+                        onWeightTap()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "scalemass.fill")
+                            Text(details.weightLabel)
+                            Image(systemName: "pencil")
+                                .font(.system(size: 9, weight: .bold))
+                                .opacity(0.75)
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.accentLight)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .liquidGlassPill(tint: AppTheme.accent)
+                    }
+                    .pressScaleButtonStyle()
+                    .accessibilityLabel("Modifica carico prossimo set: \(details.weightLabel)")
+                } else if details.weightKg != nil {
+                    Label(details.weightLabel, systemImage: "scalemass.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.accentLight)
+                }
+            }
+
+            if !details.subExercises.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(details.subExercises.prefix(compact ? 3 : 5).enumerated()), id: \.element.id) { idx, sub in
+                        HStack {
+                            Text("\(idx + 1). \(sub.name)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .lineLimit(1)
+                            Spacer()
+                            Text(
+                                sub.type.isDurationBased
+                                    ? (isMaxTarget(sub.durationSeconds) ? "MAX" : formatDuration(sub.durationSeconds))
+                                    : (isMaxTarget(sub.reps) ? "MAX reps" : "\(sub.reps) reps")
+                            )
+                            .font(.caption2.monospacedDigit().weight(.bold))
+                            .foregroundStyle(AppTheme.accentLight)
+                            if let w = sub.weightKg, w > 0 {
+                                Text("· \(formatWeight(w))")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.subtleText)
+                            }
+                        }
+                    }
+                }
+                .padding(8)
+                .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            if let note = details.instructionNote, !note.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.subtleText)
+                        .padding(.top, 1)
+                    Text(note)
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.subtleText)
+                        .lineLimit(compact ? 1 : 2)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(compact ? 10 : 14)
+        .fitnessCard(cornerRadius: compact ? 16 : 20, borderColor: AppTheme.Semantic.rest.opacity(0.28))
+    }
+}
+
 /// Con spazio sufficiente centra il contenuto, altrimenti consente lo scorrimento.
 struct WorkoutStage<Content: View>: View {
     @ViewBuilder let content: () -> Content
@@ -250,6 +380,18 @@ struct WorkoutTimeline: View {
                     LazyHStack(spacing: 8) {
                         ForEach(0..<store.timelineCount, id: \.self) { index in
                             let selected = current == index
+                            let completed = !selected && store.isSlotCompleted(exerciseId: exercise.id, slot: index)
+                            let backgroundColor: Color =
+                                selected
+                                ? AppTheme.accent
+                                : (completed ? AppTheme.accent.opacity(0.16) : AppTheme.card)
+                            let foregroundColor: Color =
+                                selected
+                                ? .black
+                                : (completed ? .white.opacity(0.75) : .white.opacity(0.85))
+                            let borderColor: Color =
+                                completed ? AppTheme.accent.opacity(0.32) : Color.clear
+
                             Button {
                                 if selected && editable {
                                     input = result(index).map(String.init) ?? ""
@@ -266,14 +408,18 @@ struct WorkoutTimeline: View {
                                     if selected && editable { Image(systemName: "pencil") }
                                 }
                                 .font(.subheadline.monospacedDigit().bold())
-                                .foregroundStyle(selected ? Color.black : Color.white)
+                                .foregroundStyle(foregroundColor)
                                 .padding(.horizontal, 14)
                                 .frame(minHeight: 44)
-                                .background(selected ? AppTheme.accent : AppTheme.card, in: Capsule())
+                                .background(backgroundColor, in: Capsule())
+                                .overlay(
+                                    Capsule().strokeBorder(borderColor, lineWidth: completed ? 1 : 0)
+                                )
                             }
                             .buttonStyle(.plain)
                             .disabled(selected && !editable)
                             .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityValue(completed ? "Completato" : (selected ? "Attivo" : "Da eseguire"))
                             .accessibilityHint(selected ? (editable ? "Modifica risultato" : "") : "Vai a questa posizione")
                             .id(index)
                         }
@@ -316,11 +462,23 @@ struct WorkoutTimeline: View {
     }
 }
 
-extension View {
-    func timerGestures(toggle: @escaping () -> Void, reset: @escaping () -> Void) -> some View {
-        contentShape(Rectangle())
+struct TimerGestureModifier: ViewModifier {
+    let toggle: () -> Void
+    let reset: () -> Void
+    @GestureState private var isPressing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .scaleEffect(isPressing && !reduceMotion ? 0.96 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isPressing)
             .gesture(
-                LongPressGesture(minimumDuration: 0.55).exclusively(before: TapGesture())
+                LongPressGesture(minimumDuration: 0.55)
+                    .updating($isPressing) { current, state, _ in
+                        state = current
+                    }
+                    .exclusively(before: TapGesture())
                     .onEnded { action in
                         switch action {
                         case .first: reset()
@@ -331,5 +489,11 @@ extension View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { toggle() }
             .accessibilityAction(named: "Reimposta timer") { reset() }
+    }
+}
+
+extension View {
+    func timerGestures(toggle: @escaping () -> Void, reset: @escaping () -> Void) -> some View {
+        modifier(TimerGestureModifier(toggle: toggle, reset: reset))
     }
 }

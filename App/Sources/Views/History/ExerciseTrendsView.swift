@@ -2,14 +2,57 @@ import Charts
 import SwiftUI
 
 struct ExerciseTrendsView: View {
+    private enum TrendSortOrder: String, CaseIterable, Identifiable {
+        case recent
+        case frequent
+        case progress
+        case alphabetical
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .recent: return "Ultimi eseguiti"
+            case .frequent: return "Più frequenti"
+            case .progress: return "Miglior progresso %"
+            case .alphabetical: return "Alfabetico A–Z"
+            }
+        }
+    }
+
     @Environment(HistoryStore.self) private var historyStore
     @State private var searchQuery = ""
+    @State private var sortOrder: TrendSortOrder = .frequent
 
     private var filteredTrends: [ExerciseTrendSeries] {
         let q = WorkoutNoteParser.normalizeName(searchQuery)
-        guard !q.isEmpty else { return historyStore.exerciseTrends }
-        return historyStore.exerciseTrends.filter {
-            WorkoutNoteParser.normalizeName($0.displayName).contains(q)
+        let base = q.isEmpty
+            ? historyStore.exerciseTrends
+            : historyStore.exerciseTrends.filter {
+                WorkoutNoteParser.normalizeName($0.displayName).contains(q)
+            }
+
+        switch sortOrder {
+        case .recent:
+            return base.sorted { $0.lastSessionDate > $1.lastSessionDate }
+        case .frequent:
+            return base.sorted {
+                if $0.sessionCount != $1.sessionCount {
+                    return $0.sessionCount > $1.sessionCount
+                }
+                return $0.lastSessionDate > $1.lastSessionDate
+            }
+        case .progress:
+            return base.sorted { lhs, rhs in
+                let ld = lhs.deltaPercent ?? -.infinity
+                let rd = rhs.deltaPercent ?? -.infinity
+                if ld != rd { return ld > rd }
+                return lhs.sessionCount > rhs.sessionCount
+            }
+        case .alphabetical:
+            return base.sorted {
+                $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+            }
         }
     }
 
@@ -46,7 +89,7 @@ struct ExerciseTrendsView: View {
                             } label: {
                                 ExerciseTrendRowCard(series: series)
                             }
-                            .buttonStyle(.plain)
+                            .pressScaleButtonStyle()
                         }
                     }
                     .padding(.horizontal, 16)
@@ -56,14 +99,41 @@ struct ExerciseTrendsView: View {
         }
         .navigationTitle("Trend Esercizi")
         .searchable(text: $searchQuery, prompt: "Cerca esercizio")
+        .toolbar {
+            if !historyStore.exerciseTrends.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Ordina per", selection: $sortOrder) {
+                            ForEach(TrendSortOrder.allCases) { option in
+                                Text(option.title).tag(option)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                    }
+                    .accessibilityLabel("Ordina esercizi")
+                }
+            }
+        }
     }
 }
 
 private struct ExerciseTrendRowCard: View {
     let series: ExerciseTrendSeries
 
+    private var sparkValues: [Double] {
+        series.points
+            .suffix(8)
+            .compactMap { $0.value(for: series.primaryMetric) }
+            .filter { $0 > 0 }
+    }
+
+    private var sparkColor: Color {
+        (series.deltaPercent ?? 0) >= 0 ? AppTheme.accent : .red
+    }
+
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(series.isDurationBased ? Color.cyan.opacity(0.16) : AppTheme.accent.opacity(0.16))
@@ -86,7 +156,24 @@ private struct ExerciseTrendRowCard: View {
                 .foregroundStyle(AppTheme.subtleText)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
+
+            if sparkValues.count >= 2 {
+                Chart(Array(sparkValues.enumerated()), id: \.offset) { idx, val in
+                    LineMark(
+                        x: .value("Index", idx),
+                        y: .value("Valore", val)
+                    )
+                    .interpolationMethod(.catmullRom)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .foregroundStyle(sparkColor)
+                }
+                .chartXAxis(.hidden)
+                .chartYAxis(.hidden)
+                .chartLegend(.hidden)
+                .frame(width: 50, height: 24)
+                .allowsHitTesting(false)
+            }
 
             VStack(alignment: .trailing, spacing: 4) {
                 Text(series.primaryPRBadgeText)
@@ -113,6 +200,7 @@ struct ExerciseTrendDetailView: View {
 
     @State private var selectedMetric: ExerciseTrendMetric
     @State private var selectedPoint: ExerciseTrendPoint?
+    @State private var chartSelectedDate: Date?
 
     init(series: ExerciseTrendSeries) {
         self.series = series
@@ -154,6 +242,7 @@ struct ExerciseTrendDetailView: View {
                         .pickerStyle(.segmented)
                         .onChange(of: selectedMetric) { _, _ in
                             selectedPoint = nil
+                            chartSelectedDate = nil
                         }
                     }
 
@@ -185,7 +274,7 @@ struct ExerciseTrendDetailView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppTheme.accentLight)
                     } else {
-                        Text("Tocca una sessione in basso per evidenziarla")
+                        Text("Trascina sul grafico o tocca una sessione per ispezionarla")
                             .font(.caption)
                             .foregroundStyle(AppTheme.subtleText)
                     }
@@ -255,6 +344,18 @@ struct ExerciseTrendDetailView: View {
                             .foregroundStyle(AppTheme.subtleText)
                     }
                 }
+                .chartXSelection(value: $chartSelectedDate)
+                .onChange(of: chartSelectedDate) { _, newDate in
+                    guard let newDate, !metricPoints.isEmpty else { return }
+                    let nearest = metricPoints.min { lhs, rhs in
+                        abs(lhs.point.date.timeIntervalSince(newDate))
+                            < abs(rhs.point.date.timeIntervalSince(newDate))
+                    }
+                    if let nearest, nearest.point.id != selectedPoint?.id {
+                        selectedPoint = nearest.point
+                        Haptics.selection()
+                    }
+                }
                 .frame(height: 230)
             }
         }
@@ -312,7 +413,12 @@ struct ExerciseTrendDetailView: View {
                 let isSelected = selectedPoint?.id == point.id
                 Button {
                     Haptics.light()
-                    selectedPoint = isSelected ? nil : point
+                    if isSelected {
+                        selectedPoint = nil
+                        chartSelectedDate = nil
+                    } else {
+                        selectedPoint = point
+                    }
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -370,11 +476,11 @@ struct ExerciseTrendDetailView: View {
     }
 
     private func formatNumberIT(_ value: Double, maxDecimals: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "it_IT")
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = maxDecimals
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+        value.formatted(
+            .number
+                .locale(Locale(identifier: "it_IT"))
+                .precision(.fractionLength(0...maxDecimals))
+        )
     }
 }
 

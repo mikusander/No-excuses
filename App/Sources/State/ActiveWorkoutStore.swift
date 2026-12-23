@@ -65,6 +65,11 @@ final class ActiveWorkoutStore {
     var isSavingWorkout: Bool = false
     var saveResult: WorkoutSaveResult?
     var operationError: String?
+    var completedExerciseIds: Set<String> = []
+    var completedSlotsByExerciseId: [String: Set<Int>] = [:]
+    var isDurationTimerCompleted: Bool = false
+    var timerResetToastText: String? = nil
+    @ObservationIgnored private var timerResetToastTask: Task<Void, Never>?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var isResuming = false
 
@@ -131,6 +136,14 @@ final class ActiveWorkoutStore {
 
         self.generalNote = checkpoint.generalNote
         self.exerciseNotesByIndex = checkpoint.exerciseNotesByIndex
+        if let savedCompletedIds = checkpoint.completedExerciseIds {
+            self.completedExerciseIds = Set(savedCompletedIds)
+        } else {
+            self.completedExerciseIds = Set(checkpoint.scheda.exercises.prefix(self.currentExerciseIndex).map(\.id))
+        }
+        if let savedSlots = checkpoint.completedSlotsByExerciseId {
+            self.completedSlotsByExerciseId = savedSlots.mapValues { Set($0) }
+        }
 
         if let exercise = currentExercise {
             currentSetIndex = min(currentSetIndex, max(0, exercise.sets - 1))
@@ -190,6 +203,18 @@ final class ActiveWorkoutStore {
 
     deinit {
         tickerTask?.cancel()
+        timerResetToastTask?.cancel()
+    }
+
+    func triggerTimerResetFeedback() {
+        Haptics.medium()
+        timerResetToastTask?.cancel()
+        timerResetToastText = "Timer azzerato"
+        timerResetToastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            self?.timerResetToastText = nil
+        }
     }
 
     // MARK: - Ticker Loop Unificato (250ms)
@@ -265,8 +290,12 @@ final class ActiveWorkoutStore {
                 lastIsoBeepSecond = nil
                 isometryActive = false
                 isometryEndDate = nil
+                isDurationTimerCompleted = true
                 WorkoutAudioManager.shared.playTimerFinishedBeep()
                 startOrUpdateLiveActivity()
+                if AppPreferences.shared.autoStartRestAfterDurationTimer && !isCurrentTargetMaxDuration {
+                    completePrimaryAction()
+                }
             }
         }
 
@@ -291,6 +320,7 @@ final class ActiveWorkoutStore {
             stopEmomTimer()
             return
         }
+        markCurrentSlotCompleted()
         if currentEmomRoundIndex < ex.effectiveEmomRounds - 1 {
             currentEmomRoundIndex += 1
             emomWorkFinished = false
@@ -337,6 +367,7 @@ final class ActiveWorkoutStore {
             records.indices.contains(slot) ? records[slot].flatMap { WorkoutLimits.validRecord($0) ? Int($0.rounded()) : nil } : nil
         switch ex.type {
         case .emom:
+            markCurrentSlotCompleted()
             if !isLastEmomRound {
                 currentEmomRoundIndex += 1
                 emomWorkFinished = false
@@ -386,6 +417,7 @@ final class ActiveWorkoutStore {
             advancePyramidAfterStep()
 
         case .circuit:
+            markCurrentSlotCompleted()
             pauseCircuitStopwatch()
             let lapSecs = circuitStopwatchElapsed
             while circuitLapTimes.count <= currentSetIndex { circuitLapTimes.append(0) }
@@ -403,6 +435,7 @@ final class ActiveWorkoutStore {
             }
 
         case .superset:
+            markCurrentSlotCompleted()
             stopIsometryTimer()
             resetIsometryStopwatch()
             let subsCount = max(1, ex.subExercises?.count ?? 1)
@@ -466,8 +499,10 @@ final class ActiveWorkoutStore {
         }
 
         if let ex = currentExercise, ex.type == .pyramid {
+            markCurrentSlotCompleted()
             advancePyramidAfterStep()
         } else {
+            markCurrentSlotCompleted()
             resetIsometryStopwatch()
             stopIsometryTimer()
             advanceStandardAfterSet()
@@ -480,6 +515,7 @@ final class ActiveWorkoutStore {
 
     private func advanceStandardAfterSet() {
         guard let ex = currentExercise else { return }
+        markCurrentSlotCompleted()
         if isLastSet {
             queueNextExerciseFlow()
         } else if ex.restSeconds > 0 {
@@ -491,8 +527,10 @@ final class ActiveWorkoutStore {
 
     private func advancePyramidAfterStep() {
         guard currentExercise != nil else { return }
+        markCurrentSlotCompleted()
         stopIsometryTimer()
         resetIsometryStopwatch()
+        isDurationTimerCompleted = false
         if isLastPyramidStep {
             queueNextExerciseFlow()
             return
@@ -509,8 +547,16 @@ final class ActiveWorkoutStore {
         }
     }
 
+    private func markCurrentSlotCompleted() {
+        guard let ex = currentExercise else { return }
+        var slots = completedSlotsByExerciseId[ex.id] ?? []
+        slots.insert(timelineIndex)
+        completedSlotsByExerciseId[ex.id] = slots
+    }
+
     private func queueNextExerciseFlow() {
         guard let ex = currentExercise else { return }
+        completedExerciseIds.insert(ex.id)
         if !isLastExercise && ex.transitionRestSeconds > 0 {
             pendingExerciseAdvance = true
             startRest(seconds: ex.transitionRestSeconds)
@@ -557,11 +603,13 @@ final class ActiveWorkoutStore {
     func restartRest() {
         guard isResting, restTotalSeconds > 0 else { return }
         startRest(seconds: restTotalSeconds)
+        triggerTimerResetFeedback()
     }
 
     func resetCurrentCircuit() {
         guard currentExercise?.type == .circuit, !isResting else { return }
         resetCircuitStopwatch()
+        triggerTimerResetFeedback()
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
     }
@@ -633,6 +681,7 @@ final class ActiveWorkoutStore {
 
     private func finishRestAndAdvance(afterBeep: Bool = false) {
         stopRest()
+        isDurationTimerCompleted = false
         let speechDelay: TimeInterval = afterBeep ? 0.55 : 0.12
 
         if pendingExerciseAdvance {
@@ -722,6 +771,7 @@ final class ActiveWorkoutStore {
         stopIsometryTimer()
         resetIsometryStopwatch()
         resetCircuitStopwatch()
+        isDurationTimerCompleted = false
         emomWorkFinished = false
         pendingExerciseAdvance = false
         pendingPyramidAdvance = false
@@ -773,6 +823,7 @@ final class ActiveWorkoutStore {
         stopIsometryTimer()
         resetIsometryStopwatch()
         resetCircuitStopwatch()
+        isDurationTimerCompleted = false
         pendingExerciseAdvance = false
         pendingPyramidAdvance = false
 
@@ -900,6 +951,200 @@ final class ActiveWorkoutStore {
         persistCheckpoint(force: true)
     }
 
+    func toggleExerciseCompleted(at index: Int) {
+        guard scheda.exercises.indices.contains(index) else { return }
+        let id = scheda.exercises[index].id
+        if completedExerciseIds.contains(id) {
+            completedExerciseIds.remove(id)
+        } else {
+            completedExerciseIds.insert(id)
+        }
+        Haptics.selection()
+        startOrUpdateLiveActivity()
+        persistCheckpoint(force: true)
+    }
+
+    func moveExerciseLive(from offsets: IndexSet, to destination: Int) {
+        guard !scheda.exercises.isEmpty else { return }
+        let currentId = currentExercise?.id
+        var notesById: [String: String] = [:]
+        for (idx, text) in exerciseNotesByIndex {
+            if scheda.exercises.indices.contains(idx) {
+                notesById[scheda.exercises[idx].id] = text
+            }
+        }
+
+        scheda.exercises.move(fromOffsets: offsets, toOffset: destination)
+        for i in scheda.exercises.indices {
+            scheda.exercises[i].orderIndex = i
+        }
+        if !scheda.exercises.isEmpty {
+            scheda.exercises[scheda.exercises.count - 1].transitionRestSeconds = 0
+        }
+
+        var rebuiltNotes: [Int: String] = [:]
+        for (idx, ex) in scheda.exercises.enumerated() {
+            if let text = notesById[ex.id] {
+                rebuiltNotes[idx] = text
+            }
+        }
+        exerciseNotesByIndex = rebuiltNotes
+
+        if let currentId, let newIndex = scheda.exercises.firstIndex(where: { $0.id == currentId }) {
+            currentExerciseIndex = newIndex
+        }
+        Haptics.light()
+        startOrUpdateLiveActivity()
+        persistCheckpoint(force: true)
+    }
+
+    func addExerciseLive(
+        _ exercise: Exercise,
+        persistToTemplate: Bool,
+        schedeStore: SchedeStore,
+        syncManager: WorkoutSyncManager
+    ) async {
+        var added = exercise
+        added.orderIndex = scheda.exercises.count
+        added.transitionRestSeconds = 0
+        scheda.exercises.append(added)
+
+        if persistToTemplate {
+            guard var template = schedeStore.schede.first(where: { $0.idScheda == scheda.idScheda }) else {
+                operationError = "Scheda originale non disponibile. Esercizio aggiunto solo per questa sessione."
+                persistCheckpoint(force: true)
+                startOrUpdateLiveActivity()
+                return
+            }
+            var templateExercise = added
+            templateExercise.completedSetsRecords = nil
+            templateExercise.lapDurationsSeconds = nil
+            templateExercise.totalCircuitDurationSeconds = nil
+            templateExercise.orderIndex = template.exercises.count
+            template.exercises.append(templateExercise)
+            do {
+                let folder = FolderRepository.folderForScheda(schedaId: scheda.idScheda, state: schedeStore.folderState)
+                let saved = try await schedeStore.saveEditedScheda(
+                    template,
+                    folderId: folder,
+                    userId: userId,
+                    syncManager: syncManager
+                )
+                scheda.idScheda = saved.scheda.idScheda
+                if !saved.syncedOnline {
+                    operationError = "Esercizio aggiunto localmente, in attesa di sincronizzazione."
+                }
+            } catch {
+                operationError = "Esercizio aggiunto solo a questa sessione. \(error.localizedDescription)"
+            }
+        }
+
+        Haptics.success()
+        startOrUpdateLiveActivity()
+        persistCheckpoint(force: true)
+    }
+
+    func updateWeightLive(
+        _ weightKg: Double?,
+        isUpcoming: Bool,
+        persistToTemplate: Bool,
+        schedeStore: SchedeStore,
+        syncManager: WorkoutSyncManager
+    ) async {
+        let targetExerciseIndex: Int
+        if isUpcoming && isResting && pendingExerciseAdvance && scheda.exercises.indices.contains(currentExerciseIndex + 1) {
+            targetExerciseIndex = currentExerciseIndex + 1
+        } else {
+            targetExerciseIndex = currentExerciseIndex
+        }
+        guard scheda.exercises.indices.contains(targetExerciseIndex) else { return }
+
+        var updated = scheda.exercises[targetExerciseIndex]
+        switch updated.type {
+        case .pyramid:
+            let stepIdx: Int
+            if isUpcoming && isResting && pendingPyramidAdvance {
+                stepIdx = min(max(0, (updated.pyramidSteps?.count ?? 1) - 1), currentPyramidStepIndex + 1)
+            } else {
+                stepIdx = currentPyramidStepIndex
+            }
+            if updated.pyramidSteps?.indices.contains(stepIdx) == true {
+                updated.pyramidSteps?[stepIdx].weightKg = weightKg
+            } else {
+                updated.weightKg = weightKg
+            }
+        case .superset:
+            let subIdx = (isUpcoming && isResting && !pendingExerciseAdvance) ? 0 : currentSubExerciseIndex
+            if updated.subExercises?.indices.contains(subIdx) == true {
+                updated.subExercises?[subIdx].weightKg = weightKg
+            } else {
+                updated.weightKg = weightKg
+            }
+        default:
+            updated.weightKg = weightKg
+        }
+
+        await updateExerciseLive(
+            at: targetExerciseIndex,
+            updated: updated,
+            persistToTemplate: persistToTemplate,
+            schedeStore: schedeStore,
+            syncManager: syncManager
+        )
+    }
+
+    func saveFinalGeneralNote(
+        _ text: String,
+        historyStore: HistoryStore,
+        syncManager: WorkoutSyncManager
+    ) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != generalNote else { return }
+        generalNote = trimmed
+
+        switch saveResult {
+        case .synced(let workoutId):
+            let targetRun =
+                historyStore.runs.first(where: { $0.idWorkout == workoutId })
+                ?? WorkoutRunDetail(
+                    idWorkout: workoutId,
+                    idScheda: scheda.idScheda,
+                    workoutNameSnapshot: scheda.nome,
+                    exercisesSnapshot: scheda.exercises,
+                    durataTotaleSecondi: workoutElapsedSeconds,
+                    dataEsecuzione: ISO8601DateFormatter.supabase.string(from: Date())
+                )
+            do {
+                _ = try await historyStore.saveNotes(
+                    for: targetRun,
+                    generalNote: trimmed,
+                    exerciseNotesByIndex: exerciseNotesByIndex,
+                    userId: userId
+                )
+            } catch {
+                operationError = "Nota finale non salvata: \(error.localizedDescription)"
+            }
+        case .queuedOffline:
+            let queue = WorkoutRunRepository.loadQueue(userId: userId)
+            guard
+                let item = queue.last(where: { $0.schedaId == scheda.idScheda }) ?? queue.last
+            else { return }
+            let tagged = WorkoutNoteParser.buildTaggedNotes(
+                exercises: scheda.exercises,
+                generalNote: trimmed,
+                exerciseNotesByIndex: exerciseNotesByIndex
+            )
+            do {
+                try await WorkoutRunRepository.updateQueuedNotes(userId: userId, queuedId: item.id, notes: tagged)
+            } catch {
+                operationError = "Nota finale non salvata offline: \(error.localizedDescription)"
+            }
+        case .none:
+            break
+        }
+        syncManager.refreshCounts(userId: userId)
+    }
+
     // MARK: - Ciclo di Vita & Persistenza
 
     func handleScenePhaseChange(_ phase: ScenePhase) {
@@ -966,7 +1211,9 @@ final class ActiveWorkoutStore {
             elapsedWorkoutSeconds: workoutElapsedSeconds,
             generalNote: generalNote,
             exerciseNotesByIndex: exerciseNotesByIndex,
-            savedAt: Date()
+            savedAt: Date(),
+            completedExerciseIds: Array(completedExerciseIds),
+            completedSlotsByExerciseId: completedSlotsByExerciseId.mapValues { Array($0).sorted() }
         )
     }
 
@@ -1151,16 +1398,21 @@ final class ActiveWorkoutStore {
         }
     }
 
-    private func buildLiveActivityState() -> WorkoutActivityAttributes.ContentState {
+    func buildLiveActivityState() -> WorkoutActivityAttributes.ContentState {
         if isResting {
-            let preview = upcomingRestPreview
+            let details = upcomingRestDetails
+            let nextMeta = [details.positionLabel, details.targetLabel]
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
             return WorkoutActivityAttributes.ContentState(
                 exerciseName: "Recupero",
-                subtitle: "Prossimo: \(preview.title)",
+                subtitle: details.isEndOfWorkout ? "Ultimo recupero" : "Prossimo: \(details.title)",
                 phase: .rest,
                 timerEndDate: restEndDate,
                 isPaused: isRestPaused,
-                progressFraction: overallProgressFraction
+                progressFraction: overallProgressFraction,
+                weightLabel: (details.weightKg ?? 0) > 0 ? details.weightLabel : nil,
+                nextDetail: nextMeta.isEmpty ? nil : nextMeta
             )
         }
         guard let ex = currentExercise else {
@@ -1173,6 +1425,7 @@ final class ActiveWorkoutStore {
                 progressFraction: overallProgressFraction
             )
         }
+        let weight = currentWeightLabel != "Corpo libero" ? currentWeightLabel : nil
         if ex.type == .emom {
             return WorkoutActivityAttributes.ContentState(
                 exerciseName: ex.name,
@@ -1180,16 +1433,21 @@ final class ActiveWorkoutStore {
                 phase: .emom,
                 timerEndDate: emomActive ? emomRoundEndDate : nil,
                 isPaused: !emomActive,
-                progressFraction: overallProgressFraction
+                progressFraction: overallProgressFraction,
+                weightLabel: weight,
+                nextDetail: currentSubExercise?.name
             )
         }
+        let subName = (ex.type == .superset || ex.type == .circuit) ? currentSubExercise?.name : nil
         return WorkoutActivityAttributes.ContentState(
             exerciseName: ex.name,
             subtitle: currentHeaderBadgeText,
             phase: .work,
             timerEndDate: isometryActive ? isometryEndDate : nil,
             isPaused: !isometryActive,
-            progressFraction: overallProgressFraction
+            progressFraction: overallProgressFraction,
+            weightLabel: weight,
+            nextDetail: subName
         )
     }
 

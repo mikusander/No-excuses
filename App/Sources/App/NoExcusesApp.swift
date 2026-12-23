@@ -5,30 +5,57 @@ import UIKit
 struct NoExcusesApp: App {
     @UIApplicationDelegateAdaptor(PhoneOrientationDelegate.self) private var orientationDelegate
     @State private var authStore = AuthStore()
+    @State private var deepLinkRouter = AppDeepLinkRouter()
+    @State private var preferences = AppPreferences.shared
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if let configError = authStore.configError {
-                    ConfigurationErrorView(message: configError)
-                } else if authStore.isLoading {
-                    SplashLoadingView()
-                } else if authStore.isAuthenticated, let userId = authStore.userId {
-                    AccountView(userId: userId)
-                        .id(userId)
-                        .environment(authStore)
-                } else {
-                    AuthView()
+            RootContentView()
+                .environment(authStore)
+                .environment(deepLinkRouter)
+                .environment(preferences)
+                .preferredColorScheme(.dark)
+                .tint(AppTheme.accent)
+                .onOpenURL { url in
+                    deepLinkRouter.handle(url)
+                }
+                .sheet(isPresented: $authStore.isPasswordRecoveryPresented) {
+                    ResetPasswordSheet()
                         .environment(authStore)
                 }
-            }
-            .preferredColorScheme(.dark)
-            .tint(AppTheme.accent)
-            .sheet(isPresented: $authStore.isPasswordRecoveryPresented) {
-                ResetPasswordSheet()
-                    .environment(authStore)
+        }
+    }
+}
+
+private struct RootContentView: View {
+    @Environment(AuthStore.self) private var authStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var transitionKey: String {
+        if authStore.configError != nil { return "config-error" }
+        if authStore.isLoading { return "loading" }
+        if let userId = authStore.userId, authStore.isAuthenticated { return "user-\(userId)" }
+        return "auth"
+    }
+
+    var body: some View {
+        Group {
+            if let configError = authStore.configError {
+                ConfigurationErrorView(message: configError)
+                    .transition(.opacity)
+            } else if authStore.isLoading {
+                SplashLoadingView()
+                    .transition(.opacity)
+            } else if authStore.isAuthenticated, let userId = authStore.userId {
+                AccountView(userId: userId)
+                    .id(userId)
+                    .transition(.opacity)
+            } else {
+                AuthView()
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: transitionKey)
     }
 }
 

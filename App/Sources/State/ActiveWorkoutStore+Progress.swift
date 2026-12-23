@@ -64,45 +64,89 @@ extension ActiveWorkoutStore {
     }
 
     var overallProgressFraction: Double {
-        let total = max(1, scheda.exercises.count)
-        let current = Double(currentExerciseIndex) + currentExerciseProgressFraction
-        return min(1.0, max(0.0, current / Double(total)))
+        let total = Double(max(1, scheda.exercises.count))
+        let sum = scheda.exercises.indices.reduce(0.0) { acc, idx in
+            acc + exerciseProgressFraction(at: idx)
+        }
+        return min(1.0, max(0.0, sum / total))
+    }
+
+    enum ExerciseCompletionStatus: Equatable, Sendable {
+        case completed
+        case inProgress
+        case partial
+        case notStarted
+    }
+
+    var completedExercisesCount: Int {
+        scheda.exercises.filter { completedExerciseIds.contains($0.id) }.count
+    }
+
+    func isSlotCompleted(exerciseId: String, slot: Int) -> Bool {
+        completedSlotsByExerciseId[exerciseId]?.contains(slot) == true
+    }
+
+    func completionStatus(at index: Int) -> ExerciseCompletionStatus {
+        guard scheda.exercises.indices.contains(index) else { return .notStarted }
+        let ex = scheda.exercises[index]
+        if completedExerciseIds.contains(ex.id) { return .completed }
+        if index == currentExerciseIndex { return .inProgress }
+        if let slots = completedSlotsByExerciseId[ex.id], !slots.isEmpty { return .partial }
+        if let records = ex.completedSetsRecords, records.contains(where: { ($0 ?? 0) > 0 }) { return .partial }
+        return .notStarted
     }
 
     var currentExerciseProgressFraction: Double {
         guard let ex = currentExercise else { return 0 }
+        if completedExerciseIds.contains(ex.id) { return 1.0 }
         if isResting && pendingExerciseAdvance { return 1.0 }
+        let total = max(1, timelineCount)
+        let completedSlots = completedSlotsByExerciseId[ex.id]?.count ?? 0
+        if completedSlots > 0 {
+            return min(1.0, max(0.0, Double(completedSlots) / Double(total)))
+        }
         switch ex.type {
         case .pyramid:
-            let total = max(1, ex.pyramidSteps?.count ?? 1)
+            let count = max(1, ex.pyramidSteps?.count ?? 1)
             let done = pendingPyramidAdvance ? currentPyramidStepIndex + 1 : currentPyramidStepIndex
-            return min(1.0, max(0.0, Double(done) / Double(total)))
+            return min(1.0, max(0.0, Double(done) / Double(count)))
         case .emom:
-            let total = max(1, ex.sets * ex.effectiveEmomRounds)
+            let emomTotal = max(1, ex.sets * ex.effectiveEmomRounds)
             let done =
                 isResting
                 ? (currentSetIndex + 1) * ex.effectiveEmomRounds
                 : currentSetIndex * ex.effectiveEmomRounds + currentEmomRoundIndex
-            return min(1.0, max(0.0, Double(done) / Double(total)))
+            return min(1.0, max(0.0, Double(done) / Double(emomTotal)))
         case .superset:
             let subCount = max(1, ex.subExercises?.count ?? 1)
-            let total = max(1, ex.sets * subCount)
+            let ssTotal = max(1, ex.sets * subCount)
             let done =
                 isResting
                 ? (currentSetIndex + 1) * subCount
                 : currentSetIndex * subCount + currentSubExerciseIndex
-            return min(1.0, max(0.0, Double(done) / Double(total)))
+            return min(1.0, max(0.0, Double(done) / Double(ssTotal)))
         case .reps, .isometry, .cardio, .circuit:
-            let total = max(1, ex.sets)
+            let setsTotal = max(1, ex.sets)
             let done = isResting ? currentSetIndex + 1 : currentSetIndex
-            return min(1.0, max(0.0, Double(done) / Double(total)))
+            return min(1.0, max(0.0, Double(done) / Double(setsTotal)))
         }
     }
 
     func exerciseProgressFraction(at index: Int) -> Double {
-        if index < currentExerciseIndex { return 1.0 }
-        if index > currentExerciseIndex { return 0.0 }
-        return currentExerciseProgressFraction
+        guard scheda.exercises.indices.contains(index) else { return 0.0 }
+        let ex = scheda.exercises[index]
+        if completedExerciseIds.contains(ex.id) { return 1.0 }
+        if index == currentExerciseIndex { return currentExerciseProgressFraction }
+        let slotsCount = completedSlotsByExerciseId[ex.id]?.count ?? 0
+        guard slotsCount > 0 else { return 0.0 }
+        let total: Int
+        switch ex.type {
+        case .pyramid: total = max(1, ex.pyramidSteps?.count ?? 1)
+        case .emom: total = max(1, ex.sets * ex.effectiveEmomRounds)
+        case .superset: total = max(1, ex.sets * max(1, ex.subExercises?.count ?? 1))
+        default: total = max(1, ex.sets)
+        }
+        return min(1.0, max(0.0, Double(slotsCount) / Double(total)))
     }
 
     var primaryButtonTitle: String {
@@ -189,34 +233,213 @@ extension ActiveWorkoutStore {
         }
     }
 
-    var upcomingRestPreview: (title: String, subtitle: String, weightKg: Double?) {
+    struct UpcomingRestDetails: Equatable, Sendable {
+        let badge: String
+        let title: String
+        let structureBadge: String?
+        let positionLabel: String
+        let targetLabel: String
+        let weightKg: Double?
+        let weightLabel: String
+        let canEditWeight: Bool
+        let subExercises: [SubExercise]
+        let instructionNote: String?
+        let isEndOfWorkout: Bool
+    }
+
+    var upcomingRestDetails: UpcomingRestDetails {
         guard let ex = currentExercise else {
-            return ("Allenamento", "", nil)
+            return UpcomingRestDetails(
+                badge: "In arrivo",
+                title: "Allenamento",
+                structureBadge: nil,
+                positionLabel: "",
+                targetLabel: "",
+                weightKg: nil,
+                weightLabel: "Corpo libero",
+                canEditWeight: false,
+                subExercises: [],
+                instructionNote: nil,
+                isEndOfWorkout: false
+            )
         }
+
         if pendingExerciseAdvance {
             let nextIdx = currentExerciseIndex + 1
             if scheda.exercises.indices.contains(nextIdx) {
                 let nextEx = scheda.exercises[nextIdx]
-                return (nextEx.name, nextEx.summaryLine, nextEx.weightKg)
+                let structure = nextEx.type == .reps ? nil : nextEx.type.badgeName
+                let pos: String
+                let target: String
+                let weight: Double?
+                let canEdit: Bool
+                switch nextEx.type {
+                case .pyramid:
+                    let step = nextEx.pyramidSteps?.first
+                    pos = "Step 1 di \(max(1, nextEx.pyramidSteps?.count ?? 1))"
+                    target = step?.targetLabel ?? nextEx.summaryLine
+                    weight = step?.weightKg ?? nextEx.weightKg
+                    canEdit = true
+                case .emom:
+                    pos = nextEx.sets > 1 ? "Set 1/\(nextEx.sets) · Round 1/\(nextEx.effectiveEmomRounds)" : "Round 1 di \(nextEx.effectiveEmomRounds)"
+                    target = "\(formatDuration(nextEx.effectiveEmomRoundDuration)) per round"
+                    weight = nextEx.weightKg
+                    canEdit = false
+                case .superset:
+                    let firstSub = nextEx.subExercises?.first
+                    pos = "Round 1 di \(max(1, nextEx.sets))"
+                    target = "\(nextEx.subExercises?.count ?? 0) esercizi"
+                    weight = firstSub?.weightKg ?? nextEx.weightKg
+                    canEdit = firstSub != nil
+                case .circuit:
+                    pos = "Giro 1 di \(max(1, nextEx.sets))"
+                    target = "\(nextEx.subExercises?.count ?? 0) stazioni"
+                    weight = nextEx.weightKg
+                    canEdit = false
+                case .isometry, .cardio:
+                    pos = "Set 1 di \(max(1, nextEx.sets))"
+                    target = isMaxTarget(nextEx.durationSeconds) ? "MAX (\(nextEx.type.displayName))" : formatDuration(nextEx.durationSeconds)
+                    weight = nextEx.weightKg
+                    canEdit = true
+                case .reps:
+                    pos = "Set 1 di \(max(1, nextEx.sets))"
+                    target = isMaxTarget(nextEx.reps) ? "MAX reps" : "\(nextEx.reps) reps"
+                    weight = nextEx.weightKg
+                    canEdit = true
+                }
+
+                return UpcomingRestDetails(
+                    badge: "Nuovo Esercizio",
+                    title: nextEx.name.isEmpty ? "Esercizio \(nextIdx + 1)" : nextEx.name,
+                    structureBadge: structure,
+                    positionLabel: pos,
+                    targetLabel: target,
+                    weightKg: weight,
+                    weightLabel: formatWeight(weight),
+                    canEditWeight: canEdit,
+                    subExercises: nextEx.subExercises ?? [],
+                    instructionNote: nextEx.instructionNote,
+                    isEndOfWorkout: false
+                )
             }
-            return ("Fine Allenamento", "Ultimo passo", nil)
+            return UpcomingRestDetails(
+                badge: "Fine Allenamento",
+                title: "Ultimo recupero",
+                structureBadge: nil,
+                positionLabel: "Sessione completata",
+                targetLabel: "",
+                weightKg: nil,
+                weightLabel: "Corpo libero",
+                canEditWeight: false,
+                subExercises: [],
+                instructionNote: nil,
+                isEndOfWorkout: true
+            )
         }
+
         if ex.type == .pyramid, pendingPyramidAdvance {
             let nextStepIdx = currentPyramidStepIndex + 1
             let step = ex.pyramidSteps.flatMap { $0.indices.contains(nextStepIdx) ? $0[nextStepIdx] : nil }
-            let target = step?.targetLabel ?? ""
-            return (ex.name, "Step \(nextStepIdx + 1) di \(ex.pyramidSteps?.count ?? 1) · \(target)", step?.weightKg ?? ex.weightKg)
+            let weight = step?.weightKg ?? ex.weightKg
+            return UpcomingRestDetails(
+                badge: "Prossimo Step",
+                title: ex.name,
+                structureBadge: ex.type.badgeName,
+                positionLabel: "Step \(nextStepIdx + 1) di \(max(1, ex.pyramidSteps?.count ?? 1))",
+                targetLabel: step?.targetLabel ?? "",
+                weightKg: weight,
+                weightLabel: formatWeight(weight),
+                canEditWeight: true,
+                subExercises: [],
+                instructionNote: step?.instructionNote ?? ex.instructionNote,
+                isEndOfWorkout: false
+            )
         }
-        if ex.type == .emom {
-            return (ex.name, "Set \(currentSetIndex + 2)/\(ex.sets) · Round 1/\(ex.effectiveEmomRounds)", ex.weightKg)
+
+        let nextSetNum = currentSetIndex + 2
+        switch ex.type {
+        case .emom:
+            return UpcomingRestDetails(
+                badge: "Prossimo Set",
+                title: ex.name,
+                structureBadge: ex.type.badgeName,
+                positionLabel: "Set \(nextSetNum)/\(ex.sets) · Round 1/\(ex.effectiveEmomRounds)",
+                targetLabel: "\(formatDuration(ex.effectiveEmomRoundDuration)) per round",
+                weightKg: ex.weightKg,
+                weightLabel: formatWeight(ex.weightKg),
+                canEditWeight: false,
+                subExercises: ex.subExercises ?? [],
+                instructionNote: ex.instructionNote,
+                isEndOfWorkout: false
+            )
+        case .circuit:
+            return UpcomingRestDetails(
+                badge: "Prossimo Giro",
+                title: ex.name,
+                structureBadge: ex.type.badgeName,
+                positionLabel: "Giro \(nextSetNum) di \(ex.sets)",
+                targetLabel: "\(ex.subExercises?.count ?? 0) stazioni",
+                weightKg: ex.weightKg,
+                weightLabel: formatWeight(ex.weightKg),
+                canEditWeight: false,
+                subExercises: ex.subExercises ?? [],
+                instructionNote: ex.instructionNote,
+                isEndOfWorkout: false
+            )
+        case .superset:
+            let firstSub = ex.subExercises?.first
+            let weight = firstSub?.weightKg ?? ex.weightKg
+            return UpcomingRestDetails(
+                badge: "Prossimo Round",
+                title: ex.name,
+                structureBadge: ex.type.badgeName,
+                positionLabel: "Round \(nextSetNum) di \(ex.sets)",
+                targetLabel: "\(ex.subExercises?.count ?? 0) esercizi",
+                weightKg: weight,
+                weightLabel: formatWeight(weight),
+                canEditWeight: firstSub != nil,
+                subExercises: ex.subExercises ?? [],
+                instructionNote: ex.instructionNote,
+                isEndOfWorkout: false
+            )
+        case .isometry, .cardio:
+            return UpcomingRestDetails(
+                badge: "Prossimo Set",
+                title: ex.name,
+                structureBadge: ex.type.badgeName,
+                positionLabel: "Set \(nextSetNum) di \(ex.sets)",
+                targetLabel: isMaxTarget(ex.durationSeconds) ? "MAX (\(ex.type.displayName))" : formatDuration(ex.durationSeconds),
+                weightKg: ex.weightKg,
+                weightLabel: formatWeight(ex.weightKg),
+                canEditWeight: true,
+                subExercises: [],
+                instructionNote: ex.instructionNote,
+                isEndOfWorkout: false
+            )
+        default:
+            return UpcomingRestDetails(
+                badge: "Prossimo Set",
+                title: ex.name,
+                structureBadge: nil,
+                positionLabel: "Set \(nextSetNum) di \(ex.sets)",
+                targetLabel: isMaxTarget(ex.reps) ? "MAX reps" : "\(ex.reps) reps",
+                weightKg: ex.weightKg,
+                weightLabel: formatWeight(ex.weightKg),
+                canEditWeight: true,
+                subExercises: [],
+                instructionNote: ex.instructionNote,
+                isEndOfWorkout: false
+            )
         }
-        if ex.type == .circuit {
-            return (ex.name, "Giro \(currentSetIndex + 2) di \(ex.sets)", ex.weightKg)
+    }
+
+    var upcomingRestPreview: (title: String, subtitle: String, weightKg: Double?) {
+        let details = upcomingRestDetails
+        if details.isEndOfWorkout {
+            return ("Fine Allenamento", "Ultimo passo", nil)
         }
-        if ex.type == .superset {
-            return (ex.name, "Round \(currentSetIndex + 2) di \(ex.sets)", ex.weightKg)
-        }
-        return (ex.name, "Set \(currentSetIndex + 2) di \(ex.sets)", ex.weightKg)
+        let subtitleParts = [details.positionLabel, details.targetLabel].filter { !$0.isEmpty }
+        return (details.title, subtitleParts.joined(separator: " · "), details.weightKg)
     }
 
     var isCurrentTargetDurationBased: Bool {

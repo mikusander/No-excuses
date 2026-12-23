@@ -19,6 +19,61 @@ enum WorkoutOCRService {
         }
     }
 
+    static func combineRecognizedPages(_ pages: [String]) -> String {
+        pages
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
+
+    static func recognizeText(
+        dataList: [Data],
+        onProgress: (@MainActor (_ current: Int, _ total: Int) -> Void)? = nil
+    ) async throws -> String {
+        guard !dataList.isEmpty else {
+            throw OCRError.invalidImage
+        }
+        var pages: [String] = []
+        let total = dataList.count
+        for (index, data) in dataList.enumerated() {
+            if let onProgress {
+                await onProgress(index + 1, total)
+            }
+            if let text = try? await recognizeText(data: data) {
+                pages.append(text)
+            }
+        }
+        let combined = combineRecognizedPages(pages)
+        guard !combined.isEmpty else {
+            throw OCRError.noTextFound
+        }
+        return combined
+    }
+
+    static func recognizeText(
+        from images: [UIImage],
+        onProgress: (@MainActor (_ current: Int, _ total: Int) -> Void)? = nil
+    ) async throws -> String {
+        guard !images.isEmpty else {
+            throw OCRError.invalidImage
+        }
+        var pages: [String] = []
+        let total = images.count
+        for (index, image) in images.enumerated() {
+            if let onProgress {
+                await onProgress(index + 1, total)
+            }
+            if let text = try? await recognizeText(from: image) {
+                pages.append(text)
+            }
+        }
+        let combined = combineRecognizedPages(pages)
+        guard !combined.isEmpty else {
+            throw OCRError.noTextFound
+        }
+        return combined
+    }
+
     static func recognizeText(data: Data) async throws -> String {
         let image = try await Task.detached(priority: .userInitiated) {
             let options: [CFString: Any] = [

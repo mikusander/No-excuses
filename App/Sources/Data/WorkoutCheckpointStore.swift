@@ -50,6 +50,9 @@ enum WorkoutCheckpointStore {
                 return max(1, exercise.sets)
             }
         }()
+        let exerciseCount = max(1, checkpoint.scheda.exercises.count)
+        let setFrac = min(1.0, max(0.0, Double(checkpoint.currentSetIndex) / Double(max(1, totalSets))))
+        let progress = min(1.0, max(0.0, (Double(safeIndex) + setFrac) / Double(exerciseCount)))
         return ActiveWorkoutCheckpointMeta(
             schedaId: checkpoint.scheda.idScheda,
             workoutName: checkpoint.scheda.nome,
@@ -59,7 +62,9 @@ enum WorkoutCheckpointStore {
             currentExerciseName: exercise.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? nil : exercise.name,
             currentSetIndex: checkpoint.currentSetIndex,
-            totalSets: totalSets
+            totalSets: totalSets,
+            elapsedWorkoutSeconds: checkpoint.elapsedWorkoutSeconds,
+            progressFraction: progress
         )
     }
 

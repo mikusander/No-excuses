@@ -2,6 +2,14 @@ import Foundation
 import Observation
 import WidgetKit
 
+struct WeeklyDayStatus: Identifiable, Equatable, Sendable {
+    let id: Int  // 0 = Lun ... 6 = Dom
+    let label: String
+    let isCompleted: Bool
+    let isToday: Bool
+    let isFuture: Bool
+}
+
 @MainActor
 @Observable
 final class HomeStore {
@@ -44,7 +52,11 @@ final class HomeStore {
         pushWidgetSnapshot()
     }
 
-    var weeklyDaysStatus: [(label: String, isCompleted: Bool, isToday: Bool)] {
+    func refreshWidgetSnapshot() {
+        pushWidgetSnapshot()
+    }
+
+    var weeklyDaysStatus: [WeeklyDayStatus] {
         let calendar = Self.italianCalendar
         let today = calendar.startOfDay(for: Date())
         let weekday = calendar.component(.weekday, from: today)
@@ -59,7 +71,56 @@ final class HomeStore {
             guard let day = calendar.date(byAdding: .day, value: index, to: monday) else { return nil }
             let key = SupabaseDateParser.localDayKey(from: day, calendar: calendar)
             let isToday = calendar.isDate(day, inSameDayAs: today)
-            return (label: labels[index], isCompleted: activeDateKeys.contains(key), isToday: isToday)
+            let isFuture = day > today
+            return WeeklyDayStatus(
+                id: index,
+                label: labels[index],
+                isCompleted: activeDateKeys.contains(key),
+                isToday: isToday,
+                isFuture: isFuture
+            )
+        }
+    }
+
+    var weeklyActiveDaysCount: Int {
+        weeklyDaysStatus.filter(\.isCompleted).count
+    }
+
+    var weeklyDurationSeconds: Int {
+        let calendar = Self.italianCalendar
+        let today = calendar.startOfDay(for: Date())
+        let weekday = calendar.component(.weekday, from: today)
+        let offsetFromMonday = (weekday + 5) % 7
+        guard let monday = calendar.date(byAdding: .day, value: -offsetFromMonday, to: today),
+            let nextMonday = calendar.date(byAdding: .day, value: 7, to: monday)
+        else {
+            return 0
+        }
+        return recentRuns.reduce(0) { sum, run in
+            guard let date = run.executionDate, date >= monday, date < nextMonday else { return sum }
+            return sum + max(0, run.durataTotaleSecondi ?? 0)
+        }
+    }
+
+    var currentMonthSessionsCount: Int {
+        let calendar = Self.italianCalendar
+        let now = Date()
+        return recentRuns.reduce(0) { sum, run in
+            guard let date = run.executionDate, calendar.isDate(date, equalTo: now, toGranularity: .month) else {
+                return sum
+            }
+            return sum + 1
+        }
+    }
+
+    var currentMonthDurationSeconds: Int {
+        let calendar = Self.italianCalendar
+        let now = Date()
+        return recentRuns.reduce(0) { sum, run in
+            guard let date = run.executionDate, calendar.isDate(date, equalTo: now, toGranularity: .month) else {
+                return sum
+            }
+            return sum + max(0, run.durataTotaleSecondi ?? 0)
         }
     }
 
@@ -167,12 +228,15 @@ final class HomeStore {
         let snapshot = SharedWidgetSnapshot(
             streakDays: streakDays,
             weeklyCompletedDays: weekly.count == 7 ? weekly : Array(repeating: false, count: 7),
+            weeklyGoalDays: AppPreferences.shared.weeklyGoalDays,
             recommendedSchedaId: recommendedScheda?.idScheda,
             recommendedSchedaName: recommendedScheda?.nome,
             updatedAt: Date()
         )
         if let old = AppGroupStore.load(SharedWidgetSnapshot.self, fileName: SharedWidgetSnapshot.fileName),
-            old.streakDays == snapshot.streakDays, old.weeklyCompletedDays == snapshot.weeklyCompletedDays,
+            old.streakDays == snapshot.streakDays,
+            old.weeklyCompletedDays == snapshot.weeklyCompletedDays,
+            old.weeklyGoalDays == snapshot.weeklyGoalDays,
             old.recommendedSchedaId == snapshot.recommendedSchedaId,
             old.recommendedSchedaName == snapshot.recommendedSchedaName,
             Calendar.current.isDateInToday(old.updatedAt)

@@ -57,6 +57,10 @@ enum FolderRepository {
     }
 
     static func renameFolder(folderId: String, newName: String, userId: String) -> FolderLocalState {
+        updateFolder(folderId: folderId, newName: newName, color: nil, userId: userId)
+    }
+
+    static func updateFolder(folderId: String, newName: String, color: String?, userId: String) -> FolderLocalState {
         var state = loadState(userId: userId)
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
@@ -65,6 +69,9 @@ enum FolderRepository {
             return state
         }
         state.folders[idx].name = trimmed
+        if let color, !color.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            state.folders[idx].color = color
+        }
         state.folders[idx].updatedAt = ISO8601DateFormatter.supabase.string(from: Date())
         saveState(state, userId: userId)
         return state

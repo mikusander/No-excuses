@@ -2,16 +2,34 @@ import Charts
 import SwiftUI
 
 struct PeriodicReportSheet: View {
+    let specificMonth: Date?
+
     @Environment(HistoryStore.self) private var historyStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedPeriod: ReportPeriod = .days30
-
     @State private var report: PeriodicReportData?
+    @State private var expandedMuscleGroup: MuscleGroup?
+
+    init(specificMonth: Date? = nil) {
+        self.specificMonth = specificMonth
+    }
 
     private struct ReportKey: Hashable {
         var period: ReportPeriod
+        var monthTimeInterval: Int?
         var revision: UInt
+    }
+
+    private var navigationTitleText: String {
+        if let specificMonth {
+            let title = specificMonth.formatted(
+                .dateTime.month(.wide).year().locale(Locale(identifier: "it_IT"))
+            ).capitalized
+            return "Report \(title)"
+        }
+        return "Report Periodico"
     }
 
     var body: some View {
@@ -21,12 +39,14 @@ struct PeriodicReportSheet: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        Picker("Periodo", selection: $selectedPeriod) {
-                            ForEach(ReportPeriod.allCases) { period in
-                                Text(period.shortLabel).tag(period)
+                        if specificMonth == nil {
+                            Picker("Periodo", selection: $selectedPeriod) {
+                                ForEach(ReportPeriod.allCases) { period in
+                                    Text(period.shortLabel).tag(period)
+                                }
                             }
+                            .pickerStyle(.segmented)
                         }
-                        .pickerStyle(.segmented)
 
                         if let currentReport = report {
                             HStack {
@@ -61,16 +81,27 @@ struct PeriodicReportSheet: View {
                     .padding(.vertical, 12)
                 }
             }
-            .task(id: ReportKey(period: selectedPeriod, revision: historyStore.revision)) {
+            .task(
+                id: ReportKey(
+                    period: selectedPeriod,
+                    monthTimeInterval: specificMonth.map { Int($0.timeIntervalSince1970) },
+                    revision: historyStore.revision
+                )
+            ) {
                 let snapshot = historyStore.runs
                 let period = selectedPeriod
+                let targetMonth = specificMonth
                 report = nil
+                expandedMuscleGroup = nil
                 let result = await Task.detached(priority: .userInitiated) {
-                    PeriodicReportEngine.generateReport(from: snapshot, period: period)
+                    if let targetMonth {
+                        return PeriodicReportEngine.generateMonthReport(from: snapshot, month: targetMonth)
+                    }
+                    return PeriodicReportEngine.generateReport(from: snapshot, period: period)
                 }.value
                 if !Task.isCancelled { report = result }
             }
-            .navigationTitle("Report Periodico")
+            .navigationTitle(navigationTitleText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -116,10 +147,10 @@ struct PeriodicReportSheet: View {
                 deltaPositive: (report.volumeDeltaPercent ?? 0) >= 0
             )
             reportKpiCard(
-                title: "Miglior Streak",
-                value: "\(report.bestStreakInPeriod)g",
+                title: "Media Settimanale",
+                value: "\(PeriodicReportEngine.formatWeeklyAverage(report.weeklyAverageSessions))/sett.",
                 subtitle: report.personalRecords.isEmpty
-                    ? "Continua così!"
+                    ? "\(report.activeDaysCount) giorni attivi"
                     : "\(report.personalRecords.count) PR nel periodo",
                 deltaText: nil,
                 deltaPositive: true
@@ -207,35 +238,98 @@ struct PeriodicReportSheet: View {
         .fitnessCard(cornerRadius: 20)
     }
 
-    // MARK: - Grafico Gruppi Muscolari
+    // MARK: - Grafico Gruppi Muscolari Interattivo
 
     private func muscleBreakdownCard(report: PeriodicReportData) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Distribuzione Gruppi Muscolari")
-                .font(.headline)
-                .foregroundStyle(.white)
+        let maxSets = max(1, report.muscleBreakdown.map(\.sets).max() ?? 1)
 
-            Chart(report.muscleBreakdown) { item in
-                BarMark(
-                    x: .value("Serie", item.sets),
-                    y: .value("Gruppo", item.id.displayName)
-                )
-                .foregroundStyle(AppTheme.accent)
-                .cornerRadius(6)
-                .annotation(position: .trailing) {
-                    Text("\(item.sets) serie · \(Int(item.sharePercent.rounded()))%")
-                        .font(.caption2.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(AppTheme.subtleText)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Distribuzione Gruppi Muscolari")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("Tocca un gruppo")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.subtleText)
+            }
+
+            VStack(spacing: 10) {
+                ForEach(report.muscleBreakdown) { item in
+                    let isExpanded = expandedMuscleGroup == item.id
+                    let fraction = max(0.06, min(1.0, Double(item.sets) / Double(maxSets)))
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button {
+                            guard !item.exercises.isEmpty else { return }
+                            Haptics.selection()
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                                expandedMuscleGroup = isExpanded ? nil : item.id
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: item.id.systemImage)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.accent)
+                                        .frame(width: 20)
+                                    Text(item.id.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                    Spacer()
+                                    Text("\(item.sets) serie · \(Int(item.sharePercent.rounded()))%")
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(AppTheme.subtleText)
+                                    if !item.exercises.isEmpty {
+                                        Image(systemName: "chevron.down")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(AppTheme.subtleText)
+                                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                                    }
+                                }
+
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule()
+                                            .fill(AppTheme.secondarySurface)
+                                        Capsule()
+                                            .fill(isExpanded ? AppTheme.accentLight : AppTheme.accent)
+                                            .frame(width: geo.size.width * fraction)
+                                    }
+                                }
+                                .frame(height: 8)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if isExpanded && !item.exercises.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(item.exercises) { ex in
+                                    HStack {
+                                        Text(ex.name)
+                                            .font(.caption)
+                                            .foregroundStyle(.white.opacity(0.9))
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("\(ex.sets) serie")
+                                            .font(.caption.monospacedDigit().weight(.semibold))
+                                            .foregroundStyle(AppTheme.accentLight)
+                                    }
+                                }
+                            }
+                            .padding(.leading, 28)
+                            .padding(.trailing, 4)
+                            .padding(.vertical, 8)
+                            .background(
+                                AppTheme.secondarySurface.opacity(0.55),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                    }
                 }
             }
-            .chartXAxis(.hidden)
-            .chartYAxis {
-                AxisMarks { _ in
-                    AxisValueLabel()
-                        .foregroundStyle(.white)
-                }
-            }
-            .frame(height: CGFloat(max(120, report.muscleBreakdown.count * 34)))
         }
         .padding(16)
         .fitnessCard(cornerRadius: 20)

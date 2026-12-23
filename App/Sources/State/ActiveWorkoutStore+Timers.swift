@@ -48,10 +48,10 @@ extension ActiveWorkoutStore {
 
     func resetEmomTimer() {
         guard let ex = currentExercise, ex.type == .emom else { return }
-        Haptics.medium()
         stopEmomTimer()
         emomWorkFinished = false
         emomRoundRemainingSeconds = ex.effectiveEmomRoundDuration
+        triggerTimerResetFeedback()
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
     }
@@ -72,6 +72,7 @@ extension ActiveWorkoutStore {
             if isometryStopwatchActive {
                 pauseIsometryStopwatch()
             } else {
+                isDurationTimerCompleted = false
                 isometryStopwatchStartDate = Date()
                 isometryStopwatchActive = true
             }
@@ -87,6 +88,7 @@ extension ActiveWorkoutStore {
             lastIsoBeepSecond = nil
             WorkoutNotificationManager.shared.cancelTimerNotification(identifier: WorkoutNotificationManager.isometryIdentifier)
         } else {
+            isDurationTimerCompleted = false
             let target = currentTargetDurationSeconds
             let secs = isometryRemainingSeconds > 0 ? isometryRemainingSeconds : max(1, target)
             isometryRemainingSeconds = secs
@@ -106,10 +108,11 @@ extension ActiveWorkoutStore {
     }
 
     func resetIsometryTimer() {
-        Haptics.medium()
         stopIsometryTimer()
         resetIsometryStopwatch()
+        isDurationTimerCompleted = false
         configureIsometryForCurrentTarget()
+        triggerTimerResetFeedback()
         startOrUpdateLiveActivity()
         persistCheckpoint(force: true)
     }

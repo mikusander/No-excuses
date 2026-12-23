@@ -11,6 +11,22 @@ final class SchedeStore {
         case uncategorized
     }
 
+    enum SortOrder: String, CaseIterable, Identifiable, Sendable {
+        case recent
+        case lastExecuted
+        case alphabetical
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .recent: return "Più recenti"
+            case .lastExecuted: return "Ultima eseguita"
+            case .alphabetical: return "Alfabetico A-Z"
+            }
+        }
+    }
+
     @ObservationIgnored private var revision: UInt = 0
     var schede: [Scheda] = [] {
         didSet { revision &+= 1 }
@@ -18,6 +34,7 @@ final class SchedeStore {
     var folderState: FolderLocalState = .empty
     var searchText: String = ""
     var folderFilter: FolderFilter = .all
+    var sortOrder: SortOrder = .recent
     var selectedFolderId: String? {
         get {
             if case .folder(let id) = folderFilter { return id }
@@ -72,6 +89,29 @@ final class SchedeStore {
 
     func schedaCount(in folderId: String) -> Int {
         schede.filter { folderState.assignments[String($0.idScheda)] == folderId }.count
+    }
+
+    func sortedSchede(
+        from list: [Scheda],
+        lastExecutionDates: [Int: Date],
+        sortOrder override: SortOrder? = nil
+    ) -> [Scheda] {
+        let mode = override ?? sortOrder
+        switch mode {
+        case .recent:
+            return list
+        case .lastExecuted:
+            return list.sorted { lhs, rhs in
+                let ld = lastExecutionDates[lhs.idScheda] ?? .distantPast
+                let rd = lastExecutionDates[rhs.idScheda] ?? .distantPast
+                if ld != rd { return ld > rd }
+                return lhs.nome.localizedCaseInsensitiveCompare(rhs.nome) == .orderedAscending
+            }
+        case .alphabetical:
+            return list.sorted { lhs, rhs in
+                lhs.nome.localizedCaseInsensitiveCompare(rhs.nome) == .orderedAscending
+            }
+        }
     }
 
     func folderName(for schedaId: Int) -> String? {
@@ -148,6 +188,12 @@ final class SchedeStore {
     func renameFolder(folderId: String, newName: String, userId: String) async {
         folderState = FolderRepository.renameFolder(folderId: folderId, newName: newName, userId: userId)
         Haptics.light()
+        await FolderRepository.pushToCloud(userId: userId)
+    }
+
+    func updateFolder(folderId: String, name: String, color: String, userId: String) async {
+        folderState = FolderRepository.updateFolder(folderId: folderId, newName: name, color: color, userId: userId)
+        Haptics.success()
         await FolderRepository.pushToCloud(userId: userId)
     }
 

@@ -71,49 +71,38 @@ struct WorkoutHistoryView: View {
                             LazyVStack(alignment: .leading, spacing: 20) {
                                 ForEach(groups, id: \.title) { group in
                                     LazyVStack(alignment: .leading, spacing: 10) {
+                                        let monthDuration = group.runs.reduce(0) { $0 + max(0, $1.durataTotaleSecondi ?? 0) }
                                         HStack {
                                             Text(group.title)
                                                 .font(.headline.weight(.bold))
                                                 .foregroundStyle(.white)
                                             Spacer()
-                                            Text("\(group.runs.count)")
-                                                .font(.caption.monospacedDigit().weight(.bold))
-                                                .foregroundStyle(AppTheme.subtleText)
-                                                .padding(.horizontal, 8)
-                                                .padding(.vertical, 3)
-                                                .background(AppTheme.secondarySurface, in: Capsule())
+                                            Text(
+                                                monthDuration > 0
+                                                    ? "\(group.runs.count) · \(formatDurationCompact(monthDuration))"
+                                                    : "\(group.runs.count)"
+                                            )
+                                            .font(.caption.monospacedDigit().weight(.bold))
+                                            .foregroundStyle(AppTheme.subtleText)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(AppTheme.secondarySurface, in: Capsule())
                                         }
                                         .padding(.horizontal, 4)
 
                                         ForEach(group.runs) { run in
-                                            HStack(spacing: 8) {
-                                                NavigationLink {
-                                                    WorkoutHistoryDetailView(userId: userId, runId: run.id)
-                                                } label: {
-                                                    HistoryRunRowCard(run: run)
-                                                }
-                                                .buttonStyle(.plain)
-                                                .contextMenu {
-                                                    Button(role: .destructive) {
-                                                        pendingDeleteRun = run
-                                                    } label: {
-                                                        Label("Elimina sessione", systemImage: "trash")
-                                                    }
-                                                }
-
-                                                Button {
-                                                    Haptics.warning()
+                                            NavigationLink {
+                                                WorkoutHistoryDetailView(userId: userId, runId: run.id)
+                                            } label: {
+                                                HistoryRunRowCard(run: run)
+                                            }
+                                            .pressScaleButtonStyle()
+                                            .contextMenu {
+                                                Button(role: .destructive) {
                                                     pendingDeleteRun = run
                                                 } label: {
-                                                    Image(systemName: "trash")
-                                                        .font(.caption.weight(.semibold))
-                                                        .foregroundStyle(AppTheme.subtleText)
-                                                        .frame(width: 34, height: 34)
-                                                        .background(AppTheme.card, in: Circle())
-                                                        .overlay(Circle().strokeBorder(AppTheme.cardBorder, lineWidth: 0.75))
+                                                    Label("Elimina sessione", systemImage: "trash")
                                                 }
-                                                .buttonStyle(.plain)
-                                                .accessibilityLabel("Elimina \(run.displayName)")
                                             }
                                         }
                                     }
@@ -207,7 +196,7 @@ struct WorkoutHistoryView: View {
                     borderColor: AppTheme.accent.opacity(0.28)
                 )
             }
-            .buttonStyle(.plain)
+            .pressScaleButtonStyle()
 
             NavigationLink {
                 ExerciseTrendsView()
@@ -247,7 +236,7 @@ struct WorkoutHistoryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fitnessCard(cornerRadius: 20)
             }
-            .buttonStyle(.plain)
+            .pressScaleButtonStyle()
         }
     }
 

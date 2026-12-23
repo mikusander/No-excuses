@@ -337,7 +337,10 @@ final class AuthStore {
 
         do {
             let client = try SupabaseManager.shared.requireClient()
-            try await client.auth.resetPasswordForEmail(trimmedEmail)
+            try await client.auth.resetPasswordForEmail(
+                trimmedEmail,
+                redirectTo: URL(string: "noexcuses://auth-callback")
+            )
             infoMessage = "Ti abbiamo inviato un'email con le istruzioni per reimpostare la password."
             Haptics.success()
         } catch {

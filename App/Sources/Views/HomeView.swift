@@ -11,12 +11,18 @@ struct HomeView: View {
     @Environment(HistoryStore.self) private var historyStore
     @Environment(WorkoutSyncManager.self) private var syncManager
     @Environment(NetworkMonitor.self) private var networkMonitor
+    @Environment(AppDeepLinkRouter.self) private var deepLinkRouter
+    @Environment(AppPreferences.self) private var preferences
+    @Environment(\.tabReselectToken) private var tabReselectToken
 
     @State private var isCalendarPresented = false
     @State private var isFreeModePresented = false
+    @State private var isReportPresented = false
     @State private var previewScheda: Scheda?
     @State private var resumedCheckpoint: ActiveWorkoutCheckpoint?
+    @State private var directLaunchScheda: Scheda?
     @State private var isNewSchedaEditorPresented = false
+    @State private var hasNewSchedaDraft = false
     @State private var resumeError = false
     @State private var isDiscardAlertPresented = false
 
@@ -25,37 +31,46 @@ struct HomeView: View {
             ZStack {
                 AppTheme.background.ignoresSafeArea()
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        homeHeader
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            homeHeader
+                                .id("home-top")
 
-                        if !networkMonitor.isOnline || syncManager.totalPendingCount > 0 {
-                            SyncStatusBanner(userId: userId)
+                            if !networkMonitor.isOnline || syncManager.totalPendingCount > 0 {
+                                SyncStatusBanner(userId: userId)
+                            }
+
+                            // Se c'è una sessione in sospeso, mostra SOLO il banner Riprendi
+                            if let checkpoint = homeStore.activeCheckpoint {
+                                activeWorkoutBanner(checkpoint)
+                            } else {
+                                quickStartHeroCard
+                            }
+
+                            weeklyConsistencyCard
+
+                            bentoGridSection
                         }
-
-                        // Come nella web app: se c'è una sessione in sospeso, mostra SOLO il banner Riprendi
-                        if let checkpoint = homeStore.activeCheckpoint {
-                            activeWorkoutBanner(checkpoint)
-                        } else {
-                            quickStartHeroCard
-                        }
-
-                        weeklyConsistencyCard
-
-                        bentoGridSection
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 24)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                    .padding(.bottom, 24)
-                }
-                .modifier(PhoneBarScroll())
-                .refreshable {
-                    await syncManager.syncAll(
-                        userId: userId,
-                        schedeStore: schedeStore,
-                        homeStore: homeStore,
-                        historyStore: historyStore
-                    )
+                    .modifier(PhoneBarScroll())
+                    .refreshable {
+                        await syncManager.syncAll(
+                            userId: userId,
+                            schedeStore: schedeStore,
+                            homeStore: homeStore,
+                            historyStore: historyStore
+                        )
+                        hasNewSchedaDraft = WorkoutDraftStore.hasDraft(userId: userId)
+                    }
+                    .onChange(of: tabReselectToken) { _, _ in
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            scrollProxy.scrollTo("home-top", anchor: .top)
+                        }
+                    }
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -69,10 +84,18 @@ struct HomeView: View {
             .sheet(isPresented: $isFreeModePresented) {
                 FreeModeView()
             }
+            .sheet(isPresented: $isReportPresented) {
+                PeriodicReportSheet()
+            }
             .sheet(item: $previewScheda) { scheda in
                 SchedaPreviewSheet(userId: userId, initialScheda: scheda)
             }
-            .sheet(isPresented: $isNewSchedaEditorPresented) {
+            .sheet(
+                isPresented: $isNewSchedaEditorPresented,
+                onDismiss: {
+                    hasNewSchedaDraft = WorkoutDraftStore.hasDraft(userId: userId)
+                }
+            ) {
                 WorkoutEditorView(userId: userId)
             }
             .fullScreenCover(
@@ -83,12 +106,14 @@ struct HomeView: View {
             ) { box in
                 ActiveWorkoutView(userId: userId, checkpoint: box.value) {
                     resumedCheckpoint = nil
-                    Task {
-                        await historyStore.loadAndSync(userId: userId)
-                        homeStore.updateDashboard(
-                            userId: userId, history: historyStore.runs,
-                            schede: schedeStore.schede, folderState: schedeStore.folderState)
-                    }
+                    refreshAfterWorkoutDismiss()
+                }
+                .environment(schedeStore)
+            }
+            .fullScreenCover(item: $directLaunchScheda) { scheda in
+                ActiveWorkoutView(userId: userId, scheda: scheda) {
+                    directLaunchScheda = nil
+                    refreshAfterWorkoutDismiss()
                 }
                 .environment(schedeStore)
             }
@@ -111,56 +136,55 @@ struct HomeView: View {
             }
             .onAppear {
                 syncManager.refreshCounts(userId: userId)
+                hasNewSchedaDraft = WorkoutDraftStore.hasDraft(userId: userId)
+                handlePendingDeepLink()
+            }
+            .onChange(of: deepLinkRouter.pendingRoute, initial: true) { _, _ in
+                handlePendingDeepLink()
+            }
+            .onChange(of: schedeStore.schede.count) { _, _ in
+                handlePendingDeepLink()
             }
         }
     }
 
-    // MARK: - 1. HomeHeader (fedele a HomeHeader.tsx)
+    private func refreshAfterWorkoutDismiss() {
+        Task {
+            await historyStore.loadAndSync(userId: userId)
+            homeStore.updateDashboard(
+                userId: userId,
+                history: historyStore.runs,
+                schede: schedeStore.schede,
+                folderState: schedeStore.folderState
+            )
+        }
+    }
+
+    private func handlePendingDeepLink() {
+        guard let route = deepLinkRouter.pendingRoute else { return }
+        switch route {
+        case .calendar:
+            isCalendarPresented = true
+            deepLinkRouter.consumeRoute()
+        case .report:
+            isReportPresented = true
+            deepLinkRouter.consumeRoute()
+        case .scheda(let id):
+            if let scheda = schedeStore.schede.first(where: { $0.idScheda == id }) {
+                previewScheda = scheda
+                deepLinkRouter.consumeRoute()
+            }
+        case .home:
+            deepLinkRouter.consumeRoute()
+        case .authCallback:
+            break
+        }
+    }
+
+    // MARK: - 1. HomeHeader compatto
 
     private var homeHeader: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                HStack(spacing: 10) {
-                    Image(systemName: "flame.fill")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(AppTheme.accent)
-                        .frame(width: 34, height: 34)
-                        .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                        )
-                    Text("NO EXCUSES")
-                        .font(.subheadline.weight(.black))
-                        .tracking(1.2)
-                        .foregroundStyle(.white)
-                }
-
-                Spacer()
-
-                Button {
-                    Haptics.light()
-                    isCalendarPresented = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "flame.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(homeStore.streakDays > 0 ? AppTheme.accent : AppTheme.subtleText)
-                        Text("\(homeStore.streakDays)")
-                            .font(.subheadline.monospacedDigit().weight(.bold))
-                            .foregroundStyle(.white)
-                        Text("gg")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(AppTheme.subtleText)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .liquidGlassPill(interactive: false)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Serie attiva: \(homeStore.streakDays) giorni. Apri calendario.")
-            }
-
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(formattedTodayUppercase)
                     .font(.caption.weight(.semibold))
@@ -176,13 +200,43 @@ struct HomeView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             }
+
+            Spacer(minLength: 4)
+
+            Button {
+                Haptics.light()
+                isCalendarPresented = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "calendar")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.accent)
+                    Text("\(homeStore.weeklyActiveDaysCount)/\(preferences.weeklyGoalDays)")
+                        .font(.subheadline.monospacedDigit().weight(.bold))
+                        .foregroundStyle(.white)
+                    Text("sett.")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.subtleText)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .liquidGlassPill(interactive: false)
+            }
+            .pressScaleButtonStyle()
+            .accessibilityLabel(
+                "Questa settimana: \(homeStore.weeklyActiveDaysCount) di \(preferences.weeklyGoalDays) allenamenti. Apri calendario."
+            )
         }
     }
 
-    // MARK: - 2. ActiveWorkoutBanner (fedele a ActiveWorkoutBanner.tsx)
+    // MARK: - 2. ActiveWorkoutBanner
 
     private func activeWorkoutBanner(_ checkpoint: ActiveWorkoutCheckpointMeta) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let totalEx = max(1, checkpoint.totalExercises)
+        let progress = checkpoint.progressFraction ?? min(1.0, max(0.0, Double(checkpoint.currentExerciseIndex) / Double(totalEx)))
+        let percent = Int((progress * 100).rounded())
+
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 HStack(spacing: 6) {
                     Circle()
@@ -191,6 +245,12 @@ struct HomeView: View {
                     Text("Workout in corso")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(AppTheme.accent)
+
+                    if let elapsed = checkpoint.elapsedWorkoutSeconds, elapsed > 0 {
+                        Text("· \(formatDurationCompact(elapsed))")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(AppTheme.subtleText)
+                    }
                 }
                 Spacer()
                 Button {
@@ -199,12 +259,12 @@ struct HomeView: View {
                 } label: {
                     Label("Scarta", systemImage: "trash")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(AppTheme.Semantic.danger)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .liquidGlassPill(tint: .red)
+                        .liquidGlassPill(tint: AppTheme.Semantic.danger)
                 }
-                .buttonStyle(.plain)
+                .pressScaleButtonStyle()
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -218,10 +278,25 @@ struct HomeView: View {
                         .foregroundStyle(AppTheme.subtleText)
                         .lineLimit(1)
                 } else {
-                    Text("Esercizio \(checkpoint.currentExerciseIndex + 1) di \(max(1, checkpoint.totalExercises))")
+                    Text("Esercizio \(checkpoint.currentExerciseIndex + 1) di \(totalEx)")
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.subtleText)
                 }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                ProgressView(value: progress)
+                    .tint(AppTheme.accent)
+                HStack {
+                    Text("Esercizio \(checkpoint.currentExerciseIndex + 1) di \(totalEx)")
+                    Spacer()
+                    Text("\(percent)%")
+                        .monospacedDigit()
+                        .fontWeight(.bold)
+                        .foregroundStyle(AppTheme.accentLight)
+                }
+                .font(.caption2)
+                .foregroundStyle(AppTheme.subtleText)
             }
 
             Button {
@@ -236,19 +311,15 @@ struct HomeView: View {
                 Label("Riprendi Allenamento", systemImage: "play.fill")
                     .font(.headline.weight(.bold))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
+                    .frame(minHeight: AppTheme.ButtonHeight.primary - 12)
             }
             .applePrimaryButtonStyle()
         }
         .padding(20)
-        .fitnessCard(
-            cornerRadius: 26,
-            backgroundColor: AppTheme.card,
-            borderColor: AppTheme.accent.opacity(0.42)
-        )
+        .heroFitnessCard(cornerRadius: 26, glowColor: AppTheme.accent)
     }
 
-    // MARK: - 3. QuickStartHeroCard (fedele a QuickStartHeroCard.tsx)
+    // MARK: - 3. QuickStartHeroCard
 
     private var quickStartHeroCard: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -279,35 +350,53 @@ struct HomeView: View {
             }
 
             if let scheda = homeStore.recommendedScheda {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(scheda.nome)
                         .font(.title2.weight(.bold))
                         .foregroundStyle(.white)
                         .lineLimit(2)
+
+                    let durationPart = scheda.estimatedDurationLabel.isEmpty ? "" : " · \(scheda.estimatedDurationLabel)"
+                    Text("\(scheda.exercises.count) esercizi\(durationPart)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.accentLight)
+                        .lineLimit(1)
+
                     Text(homeStore.recommendedSequenceLabel ?? homeStore.recommendedReason)
-                        .font(.subheadline)
+                        .font(.caption)
                         .foregroundStyle(AppTheme.subtleText)
                         .lineLimit(1)
                 }
 
-                Button {
-                    Haptics.medium()
-                    previewScheda = scheda
-                } label: {
-                    Label(
-                        homeStore.recommendedIsNextInSequence ? "Inizia Prossimo Workout" : "Allenati Subito",
-                        systemImage: "play.fill"
-                    )
-                    .font(.headline.weight(.bold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
+                HStack(spacing: 10) {
+                    Button {
+                        Haptics.medium()
+                        directLaunchScheda = scheda
+                    } label: {
+                        Label("Avvia", systemImage: "play.fill")
+                            .font(.headline.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: AppTheme.ButtonHeight.primary - 14)
+                    }
+                    .applePrimaryButtonStyle()
+                    .disabled(scheda.exercises.isEmpty)
+
+                    Button {
+                        Haptics.light()
+                        previewScheda = scheda
+                    } label: {
+                        Label("Anteprima", systemImage: "eye")
+                            .font(.subheadline.weight(.bold))
+                            .frame(minHeight: AppTheme.ButtonHeight.primary - 14)
+                            .padding(.horizontal, 6)
+                    }
+                    .appleSecondaryButtonStyle()
                 }
-                .applePrimaryButtonStyle()
             } else if schedeStore.isLoading || syncManager.isSyncing {
                 ProgressView("Caricamento schede…")
             } else if let error = schedeStore.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(AppTheme.Semantic.warning)
             } else {
                 Text("Nessuna scheda ancora salvata")
                     .font(.headline)
@@ -319,19 +408,16 @@ struct HomeView: View {
                     Label("Crea Prima Scheda", systemImage: "plus")
                         .font(.headline.weight(.bold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                        .frame(minHeight: AppTheme.ButtonHeight.primary - 14)
                 }
                 .applePrimaryButtonStyle()
             }
         }
         .padding(20)
-        .fitnessCard(
-            cornerRadius: 26,
-            borderColor: AppTheme.accent.opacity(0.24)
-        )
+        .heroFitnessCard(cornerRadius: 26, glowColor: AppTheme.accent)
     }
 
-    // MARK: - 4. WeeklyConsistencyBar (fedele a WeeklyConsistencyBar.tsx)
+    // MARK: - 4. WeeklyConsistencyCard
 
     private var weeklyConsistencyCard: some View {
         Button {
@@ -339,38 +425,35 @@ struct HomeView: View {
             isCalendarPresented = true
         } label: {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
+                HStack(spacing: 6) {
                     Text("Questa settimana")
                         .font(.headline)
                         .foregroundStyle(.white)
                     Spacer()
+                    Text("\(homeStore.weeklyActiveDaysCount)/\(preferences.weeklyGoalDays)")
+                        .font(.subheadline.monospacedDigit().weight(.bold))
+                        .foregroundStyle(AppTheme.accent)
+                    if homeStore.weeklyDurationSeconds > 0 {
+                        Text("· \(formatDurationCompact(homeStore.weeklyDurationSeconds))")
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .foregroundStyle(AppTheme.subtleText)
+                    }
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(AppTheme.subtleText)
                 }
 
                 HStack(spacing: 0) {
-                    ForEach(Array(homeStore.weeklyDaysStatus.enumerated()), id: \.offset) { _, day in
+                    ForEach(homeStore.weeklyDaysStatus) { day in
                         VStack(spacing: 8) {
-                            ZStack {
-                                Circle()
-                                    .stroke(
-                                        day.isToday ? AppTheme.accent.opacity(0.6) : Color.white.opacity(0.12),
-                                        lineWidth: 3.5
-                                    )
-                                    .frame(width: 34, height: 34)
-                                if day.isCompleted {
-                                    Circle()
-                                        .fill(AppTheme.accent)
-                                        .frame(width: 34, height: 34)
-                                    Image(systemName: "checkmark")
-                                        .font(.caption.weight(.black))
-                                        .foregroundStyle(.black)
-                                }
-                            }
+                            dayCircle(day)
                             Text(day.label)
                                 .font(.caption2.weight(day.isToday ? .bold : .medium))
-                                .foregroundStyle(day.isToday ? AppTheme.accent : AppTheme.subtleText)
+                                .foregroundStyle(
+                                    day.isToday
+                                        ? AppTheme.accent
+                                        : (day.isFuture ? AppTheme.subtleText.opacity(0.55) : AppTheme.subtleText)
+                                )
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -379,13 +462,57 @@ struct HomeView: View {
             .padding(18)
             .fitnessCard(cornerRadius: 24)
         }
-        .buttonStyle(.plain)
+        .pressScaleButtonStyle()
     }
 
-    // MARK: - 5. BentoGrid 2x2 (fedele a BentoGrid.tsx)
+    @ViewBuilder
+    private func dayCircle(_ day: WeeklyDayStatus) -> some View {
+        if day.isCompleted {
+            ZStack {
+                Circle()
+                    .fill(AppTheme.accent)
+                    .frame(width: 34, height: 34)
+                Image(systemName: "checkmark")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(.black)
+            }
+        } else if day.isToday {
+            Circle()
+                .fill(AppTheme.accent.opacity(0.12))
+                .frame(width: 34, height: 34)
+                .overlay(
+                    Circle()
+                        .strokeBorder(AppTheme.accent, lineWidth: 3)
+                )
+        } else if day.isFuture {
+            Circle()
+                .strokeBorder(
+                    Color.white.opacity(0.16),
+                    style: StrokeStyle(lineWidth: 1.75, dash: [3, 3])
+                )
+                .frame(width: 34, height: 34)
+        } else {
+            Circle()
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 2)
+                .frame(width: 34, height: 34)
+        }
+    }
+
+    // MARK: - 5. BentoGrid 2x2
 
     private var bentoGridSection: some View {
-        LazyVGrid(
+        let monthCount = homeStore.currentMonthSessionsCount
+        let monthDuration = homeStore.currentMonthDurationSeconds
+        let reportSubtitle: String = {
+            guard monthCount > 0 else { return "Analisi e record" }
+            let label = monthCount == 1 ? "sessione" : "sessioni"
+            if monthDuration > 0 {
+                return "\(monthCount) \(label) · \(formatDurationCompact(monthDuration))"
+            }
+            return "\(monthCount) \(label)"
+        }()
+
+        return LazyVGrid(
             columns: Array(
                 repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.regular),
                 count: typeSize.isAccessibilitySize ? 1 : 2
@@ -400,14 +527,14 @@ struct HomeView: View {
                     color: AppTheme.accent,
                     eyebrow: schedeStore.schede.isEmpty ? "Programma" : "\(schedeStore.schede.count) pronte",
                     title: "Scegli Scheda",
-                    subtitle: "Allenamento guidato"
+                    subtitle: homeStore.recommendedFolderName.map { "Cartella: \($0)" } ?? "Allenamento guidato"
                 )
             }
-            .buttonStyle(.plain)
+            .pressScaleButtonStyle()
 
             bentoTile(
                 icon: "bolt.fill",
-                color: .yellow,
+                color: AppTheme.Semantic.warning,
                 eyebrow: "Libero",
                 title: "Free Mode",
                 subtitle: "Contatore e recupero"
@@ -417,22 +544,22 @@ struct HomeView: View {
             }
 
             bentoTile(
-                icon: "clock.arrow.trianglehead.counterclockwise.rotate.90",
-                color: .blue,
-                eyebrow: "Sessioni",
-                title: "Storico",
-                subtitle: "Registro e progressi"
+                icon: "chart.bar.xaxis",
+                color: AppTheme.Semantic.info,
+                eyebrow: "Questo mese",
+                title: "Report",
+                subtitle: reportSubtitle
             ) {
                 Haptics.light()
-                onSelectTab(.storico)
+                isReportPresented = true
             }
 
             bentoTile(
-                icon: "plus.circle.fill",
-                color: .green,
-                eyebrow: "Crea",
+                icon: hasNewSchedaDraft ? "doc.text.fill" : "plus.circle.fill",
+                color: hasNewSchedaDraft ? AppTheme.Semantic.warning : AppTheme.Semantic.success,
+                eyebrow: hasNewSchedaDraft ? "Bozza pronta" : "Crea",
                 title: "Nuova Scheda",
-                subtitle: "Editor allenamenti"
+                subtitle: hasNewSchedaDraft ? "Riprendi bozza" : "Editor allenamenti"
             ) {
                 Haptics.light()
                 isNewSchedaEditorPresented = true
@@ -451,7 +578,7 @@ struct HomeView: View {
         Button(action: action) {
             bentoTileContent(icon: icon, color: color, eyebrow: eyebrow, title: title, subtitle: subtitle)
         }
-        .buttonStyle(.plain)
+        .pressScaleButtonStyle()
     }
 
     private func bentoTileContent(

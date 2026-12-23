@@ -9,6 +9,7 @@ struct MonthlyCalendarSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var displayedMonth: Date = Date()
     @State private var selectedDayKey: String?
+    @State private var isMonthReportPresented = false
 
     private var calendar: Calendar {
         var cal = Calendar(identifier: .gregorian)
@@ -17,7 +18,32 @@ struct MonthlyCalendarSheet: View {
         return cal
     }
 
+    private var runCountsByDayKey: [String: Int] {
+        var counts: [String: Int] = [:]
+        if !historyStore.runs.isEmpty {
+            for run in historyStore.runs {
+                guard let date = run.executionDate else { continue }
+                let key = SupabaseDateParser.localDayKey(from: date, calendar: calendar)
+                counts[key, default: 0] += 1
+            }
+        } else {
+            for run in runs {
+                guard let date = run.executionDate else { continue }
+                let key = SupabaseDateParser.localDayKey(from: date, calendar: calendar)
+                counts[key, default: 0] += 1
+            }
+        }
+        return counts
+    }
+
+    private var displayedMonthDurationSeconds: Int {
+        runsInDisplayedMonth.reduce(0) { $0 + max(0, $1.durataTotaleSecondi ?? 0) }
+    }
+
     var body: some View {
+        let dayCounts = runCountsByDayKey
+        let startOfToday = calendar.startOfDay(for: Date())
+
         NavigationStack {
             ZStack {
                 AppTheme.background.ignoresSafeArea()
@@ -34,7 +60,7 @@ struct MonthlyCalendarSheet: View {
                                     .frame(width: 44, height: 44)
                                     .liquidGlassCircle()
                             }
-                            .buttonStyle(.plain)
+                            .pressScaleButtonStyle()
                             .accessibilityLabel("Mese precedente")
                             Spacer()
                             Text(monthTitle)
@@ -44,7 +70,9 @@ struct MonthlyCalendarSheet: View {
                             if !calendar.isDate(displayedMonth, equalTo: Date(), toGranularity: .month) {
                                 Button("Oggi") {
                                     Haptics.light()
-                                    displayedMonth = Date()
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        displayedMonth = Date()
+                                    }
                                     selectedDayKey = SupabaseDateParser.localDayKey(from: Date(), calendar: calendar)
                                 }
                                 .font(.caption.weight(.bold))
@@ -52,7 +80,7 @@ struct MonthlyCalendarSheet: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
                                 .liquidGlassPill(tint: AppTheme.accent)
-                                .buttonStyle(.plain)
+                                .pressScaleButtonStyle()
                             }
                             Button {
                                 shiftMonth(by: 1)
@@ -63,11 +91,11 @@ struct MonthlyCalendarSheet: View {
                                     .frame(width: 44, height: 44)
                                     .liquidGlassCircle()
                             }
-                            .buttonStyle(.plain)
+                            .pressScaleButtonStyle()
                             .accessibilityLabel("Mese successivo")
                         }
 
-                        // Griglia Giorni
+                        // Griglia Giorni (con swipe orizzontale per cambiare mese)
                         VStack(spacing: 12) {
                             let weekdays = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 10) {
@@ -80,60 +108,125 @@ struct MonthlyCalendarSheet: View {
                                 ForEach(Array(monthCells.enumerated()), id: \.offset) { _, date in
                                     if let date {
                                         let key = SupabaseDateParser.localDayKey(from: date, calendar: calendar)
-                                        let isDone = activeDateKeys.contains(key)
+                                        let count = dayCounts[key] ?? (activeDateKeys.contains(key) ? 1 : 0)
+                                        let isDone = count > 0
+                                        let isMulti = count >= 2
                                         let isToday = calendar.isDateInToday(date)
+                                        let isFuture = calendar.startOfDay(for: date) > startOfToday
                                         let isSelected = selectedDayKey == key
+
                                         Button {
-                                            Haptics.light()
+                                            Haptics.selection()
                                             selectedDayKey = isSelected ? nil : key
                                         } label: {
-                                            Text("\(calendar.component(.day, from: date))")
-                                                .font(
-                                                    .subheadline.monospacedDigit().weight(
-                                                        isDone || isToday || isSelected ? .bold : .regular)
-                                                )
-                                                .foregroundStyle(isDone ? .black : (isToday ? AppTheme.accent : .white))
-                                                .frame(width: 36, height: 36)
-                                                .background(
-                                                    Circle()
-                                                        .fill(
-                                                            isDone
-                                                                ? AppTheme.accent : (isSelected ? AppTheme.secondarySurface : Color.clear))
-                                                )
-                                                .overlay(
-                                                    Circle()
-                                                        .strokeBorder(
-                                                            isSelected ? Color.white : (isToday && !isDone ? AppTheme.accent : Color.clear),
-                                                            lineWidth: isSelected ? 2 : 1.5
+                                            VStack(spacing: 2) {
+                                                Text("\(calendar.component(.day, from: date))")
+                                                    .font(
+                                                        .subheadline.monospacedDigit().weight(
+                                                            isDone || isToday || isSelected ? .bold : .regular
                                                         )
-                                                )
-                                                .frame(maxWidth: .infinity, minHeight: 44)
-                                                .contentShape(Rectangle())
+                                                    )
+                                                    .foregroundStyle(
+                                                        isDone ? .black : (isToday ? AppTheme.accent : .white)
+                                                    )
+                                                    .frame(width: 36, height: 36)
+                                                    .background(
+                                                        Circle()
+                                                            .fill(
+                                                                isDone
+                                                                    ? AppTheme.accent
+                                                                    : (isSelected ? AppTheme.secondarySurface : Color.clear)
+                                                            )
+                                                    )
+                                                    .overlay(
+                                                        Circle()
+                                                            .strokeBorder(
+                                                                isSelected
+                                                                    ? Color.white
+                                                                    : (isToday && !isDone ? AppTheme.accent : Color.clear),
+                                                                lineWidth: isSelected ? 2 : 1.5
+                                                            )
+                                                    )
+
+                                                if isMulti {
+                                                    HStack(spacing: 3) {
+                                                        Circle().fill(AppTheme.accentLight).frame(width: 4, height: 4)
+                                                        Circle().fill(AppTheme.accentLight).frame(width: 4, height: 4)
+                                                    }
+                                                    .frame(height: 4)
+                                                } else {
+                                                    Color.clear.frame(height: 4)
+                                                }
+                                            }
+                                            .frame(maxWidth: .infinity, minHeight: 46)
+                                            .contentShape(Rectangle())
+                                            .opacity(isFuture ? 0.32 : 1.0)
                                         }
                                         .buttonStyle(.plain)
+                                        .disabled(isFuture)
                                         .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
-                                        .accessibilityValue(isDone ? "Allenamento completato" : "Nessun allenamento")
+                                        .accessibilityValue(
+                                            isFuture
+                                                ? "Giorno futuro"
+                                                : (isDone ? "\(count) \(count == 1 ? "allenamento" : "allenamenti")" : "Nessun allenamento")
+                                        )
                                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                                     } else {
-                                        Color.clear.frame(width: 36, height: 36)
+                                        Color.clear.frame(width: 36, height: 46)
                                     }
                                 }
                             }
                         }
                         .padding(18)
                         .fitnessCard()
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 30)
+                                .onEnded { value in
+                                    let horizontal = value.translation.width
+                                    let vertical = value.translation.height
+                                    guard abs(horizontal) > 50, abs(horizontal) > abs(vertical) * 1.2 else { return }
+                                    if horizontal < 0 {
+                                        shiftMonth(by: 1)
+                                    } else {
+                                        shiftMonth(by: -1)
+                                    }
+                                }
+                        )
 
-                        // Riepilogo mese
-                        HStack {
-                            Label("\(runsInDisplayedMonth.count) allenamenti nel mese", systemImage: "flame.fill")
+                        // Riepilogo mese + Link diretto al Report
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Label(
+                                    "\(runsInDisplayedMonth.count) \(runsInDisplayedMonth.count == 1 ? "allenamento" : "allenamenti")",
+                                    systemImage: "calendar"
+                                )
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
-                            Spacer()
-                            if selectedDayKey == nil {
-                                Text("Tocca un giorno")
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.subtleText)
+
+                                if displayedMonthDurationSeconds > 0 {
+                                    Text("Durata totale: \(formatDurationCompact(displayedMonthDurationSeconds))")
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.subtleText)
+                                } else {
+                                    Text(selectedDayKey == nil ? "Tocca un giorno per i dettagli" : "Riepilogo del mese")
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.subtleText)
+                                }
                             }
+                            Spacer()
+                            Button {
+                                Haptics.light()
+                                isMonthReportPresented = true
+                            } label: {
+                                Label("Report", systemImage: "chart.bar.xaxis")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(AppTheme.accent)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .liquidGlassPill(tint: AppTheme.accent)
+                            }
+                            .pressScaleButtonStyle()
                         }
                         .padding(16)
                         .fitnessCard(cornerRadius: 18)
@@ -153,6 +246,9 @@ struct MonthlyCalendarSheet: View {
                     Button("Chiudi") { dismiss() }
                         .foregroundStyle(AppTheme.accent)
                 }
+            }
+            .sheet(isPresented: $isMonthReportPresented) {
+                PeriodicReportSheet(specificMonth: displayedMonth)
             }
             .onAppear {
                 if selectedDayKey == nil {
@@ -182,7 +278,7 @@ struct MonthlyCalendarSheet: View {
                     } label: {
                         HistoryRunRowCard(run: run)
                     }
-                    .buttonStyle(.plain)
+                    .pressScaleButtonStyle()
                 }
             } else if !summaryRuns.isEmpty {
                 ForEach(summaryRuns) { run in
@@ -236,22 +332,21 @@ struct MonthlyCalendarSheet: View {
     }
 
     private func formattedDayTitle(dayKey: String) -> String {
-        let input = DateFormatter()
-        input.calendar = calendar
-        input.locale = Locale(identifier: "en_US_POSIX")
-        input.dateFormat = "yyyy-MM-dd"
-        guard let date = input.date(from: dayKey) else { return "Sessioni" }
-        let output = DateFormatter()
-        output.locale = Locale(identifier: "it_IT")
-        output.dateFormat = "EEEE d MMMM"
-        return output.string(from: date).capitalized
+        let parts = dayKey.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+            let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        else {
+            return "Sessioni"
+        }
+        return date.formatted(
+            .dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "it_IT"))
+        ).capitalized
     }
 
     private var monthTitle: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "it_IT")
-        formatter.dateFormat = "MMMM yyyy"
-        return formatter.string(from: displayedMonth).capitalized
+        displayedMonth.formatted(
+            .dateTime.month(.wide).year().locale(Locale(identifier: "it_IT"))
+        ).capitalized
     }
 
     private var monthCells: [Date?] {
@@ -281,7 +376,9 @@ struct MonthlyCalendarSheet: View {
     private func shiftMonth(by value: Int) {
         Haptics.light()
         if let updated = calendar.date(byAdding: .month, value: value, to: displayedMonth) {
-            displayedMonth = updated
+            withAnimation(.easeInOut(duration: 0.2)) {
+                displayedMonth = updated
+            }
         }
     }
 }

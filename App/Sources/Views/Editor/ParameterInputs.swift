@@ -1,6 +1,93 @@
 import SwiftUI
+import UIKit
 
-/// Riga input numerico puro da tastiera (ZERO Stepper, ZERO pulsanti +/-).
+/// Wrapper UIKit leggero che seleziona automaticamente tutto il contenuto al focus per sovrascrivere subito da tastiera.
+struct AutoSelectTextField: UIViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    var keyboardType: UIKeyboardType = .numberPad
+    var textAlignment: NSTextAlignment = .center
+    var font: UIFont = .monospacedDigitSystemFont(ofSize: 17, weight: .bold)
+    var textColor: UIColor = .white
+    var accessibilityLabelText: String? = nil
+    var autoFocus: Bool = false
+    var onFocusChange: (Bool) -> Void = { _ in }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.delegate = context.coordinator
+        field.keyboardType = keyboardType
+        field.textAlignment = textAlignment
+        field.font = font
+        field.textColor = textColor
+        field.tintColor = UIColor(AppTheme.accent)
+        field.attributedPlaceholder = NSAttributedString(
+            string: placeholder,
+            attributes: [.foregroundColor: UIColor(AppTheme.subtleText)]
+        )
+        field.text = text
+        field.accessibilityLabel = accessibilityLabelText
+        field.borderStyle = .none
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.addTarget(context.coordinator, action: #selector(Coordinator.editingChanged(_:)), for: .editingChanged)
+        return field
+    }
+
+    func updateUIView(_ uiView: UITextField, context: Context) {
+        context.coordinator.parent = self
+        if uiView.text != text {
+            uiView.text = text
+        }
+        if uiView.keyboardType != keyboardType {
+            uiView.keyboardType = keyboardType
+        }
+        if uiView.textAlignment != textAlignment {
+            uiView.textAlignment = textAlignment
+        }
+        if uiView.accessibilityLabel != accessibilityLabelText {
+            uiView.accessibilityLabel = accessibilityLabelText
+        }
+        if autoFocus && !context.coordinator.didAutoFocus {
+            context.coordinator.didAutoFocus = true
+            DispatchQueue.main.async {
+                uiView.becomeFirstResponder()
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: AutoSelectTextField
+        var didAutoFocus = false
+
+        init(_ parent: AutoSelectTextField) {
+            self.parent = parent
+        }
+
+        @objc func editingChanged(_ textField: UITextField) {
+            parent.text = textField.text ?? ""
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            parent.onFocusChange(true)
+            DispatchQueue.main.async {
+                textField.selectAll(nil)
+            }
+        }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            parent.onFocusChange(false)
+        }
+    }
+}
+
+/// Riga input numerico puro da tastiera (ZERO Stepper, ZERO pulsanti +/-), con bordo arancione al focus e selezione automatica.
 struct NumericInputRow: View {
     let title: String
     @Binding var value: Int
@@ -8,49 +95,53 @@ struct NumericInputRow: View {
     var unit: String? = nil
 
     @State private var text: String = ""
-    @FocusState private var isFocused: Bool
+    @State private var isFocused: Bool = false
 
     var body: some View {
         HStack(spacing: 10) {
             Text(title)
                 .foregroundStyle(.white)
             Spacer()
-            TextField("\(range.lowerBound)", text: $text)
-                .keyboardType(.numberPad)
-                .focused($isFocused)
-                .accessibilityLabel(title)
-                .multilineTextAlignment(.center)
-                .font(.body.monospacedDigit().weight(.bold))
-                .foregroundStyle(.white)
-                .frame(width: 78)
-                .padding(.vertical, 6)
-                .padding(.horizontal, 6)
-                .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .onAppear {
-                    text = "\(value)"
-                }
-                .onChange(of: text) { _, newValue in
-                    let digits = newValue.filter(\.isNumber)
-                    if digits != newValue {
-                        text = digits
-                        return
-                    }
-                    if let parsed = Int(digits) {
-                        value = min(range.upperBound, max(range.lowerBound, parsed))
-                    }
-                }
-                .onChange(of: isFocused) { _, focused in
+            AutoSelectTextField(
+                placeholder: "\(range.lowerBound)",
+                text: $text,
+                keyboardType: .numberPad,
+                textAlignment: .center,
+                font: .monospacedDigitSystemFont(ofSize: 17, weight: .bold),
+                accessibilityLabelText: title,
+                onFocusChange: { focused in
+                    isFocused = focused
                     if !focused {
                         let clamped = min(range.upperBound, max(range.lowerBound, Int(text) ?? value))
                         value = clamped
                         text = "\(clamped)"
                     }
                 }
-                .onChange(of: value) { _, newValue in
-                    if !isFocused && text != "\(newValue)" {
-                        text = "\(newValue)"
-                    }
+            )
+            .frame(width: 78, height: 34)
+            .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(isFocused ? AppTheme.accent : Color.clear, lineWidth: 1.5)
+            )
+            .onAppear {
+                text = "\(value)"
+            }
+            .onChange(of: text) { _, newValue in
+                let digits = newValue.filter(\.isNumber)
+                if digits != newValue {
+                    text = digits
+                    return
                 }
+                if let parsed = Int(digits) {
+                    value = min(range.upperBound, max(range.lowerBound, parsed))
+                }
+            }
+            .onChange(of: value) { _, newValue in
+                if !isFocused && text != "\(newValue)" {
+                    text = "\(newValue)"
+                }
+            }
 
             if let unit, !unit.isEmpty {
                 Text(unit)
@@ -70,12 +161,10 @@ struct DurationInputRow: View {
 
     @State private var minText: String = ""
     @State private var secText: String = ""
-    @FocusState private var focusedField: Field?
+    @State private var isMinutesFocused: Bool = false
+    @State private var isSecondsFocused: Bool = false
 
-    private enum Field {
-        case minutes
-        case seconds
-    }
+    private var isAnyFocused: Bool { isMinutesFocused || isSecondsFocused }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -83,32 +172,55 @@ struct DurationInputRow: View {
                 .foregroundStyle(.white)
             Spacer()
             HStack(spacing: 6) {
-                TextField("0", text: $minText)
-                    .keyboardType(.numberPad)
-                    .focused($focusedField, equals: .minutes)
-                    .accessibilityLabel("\(title), minuti")
-                    .multilineTextAlignment(.center)
-                    .font(.body.monospacedDigit().weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 50)
-                    .padding(.vertical, 6)
-                    .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                AutoSelectTextField(
+                    placeholder: "0",
+                    text: $minText,
+                    keyboardType: .numberPad,
+                    textAlignment: .center,
+                    font: .monospacedDigitSystemFont(ofSize: 17, weight: .bold),
+                    accessibilityLabelText: "\(title), minuti",
+                    onFocusChange: { focused in
+                        isMinutesFocused = focused
+                        if !focused && !isSecondsFocused {
+                            applyTypedValues(clampFields: true)
+                        }
+                    }
+                )
+                .frame(width: 50, height: 34)
+                .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(isMinutesFocused ? AppTheme.accent : Color.clear, lineWidth: 1.5)
+                )
+
                 Text("m")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.subtleText)
                 Text(":")
                     .font(.subheadline.weight(.black))
                     .foregroundStyle(AppTheme.subtleText)
-                TextField("00", text: $secText)
-                    .keyboardType(.numberPad)
-                    .focused($focusedField, equals: .seconds)
-                    .accessibilityLabel("\(title), secondi")
-                    .multilineTextAlignment(.center)
-                    .font(.body.monospacedDigit().weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 50)
-                    .padding(.vertical, 6)
-                    .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                AutoSelectTextField(
+                    placeholder: "00",
+                    text: $secText,
+                    keyboardType: .numberPad,
+                    textAlignment: .center,
+                    font: .monospacedDigitSystemFont(ofSize: 17, weight: .bold),
+                    accessibilityLabelText: "\(title), secondi",
+                    onFocusChange: { focused in
+                        isSecondsFocused = focused
+                        if !focused && !isMinutesFocused {
+                            applyTypedValues(clampFields: true)
+                        }
+                    }
+                )
+                .frame(width: 50, height: 34)
+                .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(isSecondsFocused ? AppTheme.accent : Color.clear, lineWidth: 1.5)
+                )
+
                 Text("s")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.subtleText)
@@ -134,13 +246,8 @@ struct DurationInputRow: View {
             }
             applyTypedValues()
         }
-        .onChange(of: focusedField) { _, field in
-            if field == nil {
-                applyTypedValues(clampFields: true)
-            }
-        }
         .onChange(of: seconds) { _, newValue in
-            if focusedField == nil {
+            if !isAnyFocused {
                 syncFromSeconds(newValue)
             }
         }

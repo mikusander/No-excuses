@@ -2,8 +2,11 @@ import SwiftUI
 
 struct MainTabView: View {
     let userId: String
+    @Environment(WorkoutSyncManager.self) private var syncManager
+    @Environment(AppDeepLinkRouter.self) private var deepLinkRouter
     @State private var selectedTab: AppTab = .home
     @State private var compact = false
+    @State private var reselectCounts: [AppTab: Int] = [:]
 
     enum AppTab: String, CaseIterable {
         case home = "Home"
@@ -29,13 +32,30 @@ struct MainTabView: View {
                 tabs
                     .environment(\.compactPhoneBar, $compact)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        PhoneTabBar(selection: $selectedTab, compact: compact)
+                        PhoneTabBar(
+                            selection: $selectedTab,
+                            compact: compact,
+                            pendingSyncCount: syncManager.totalPendingCount,
+                            onReselect: { tab in
+                                reselectCounts[tab, default: 0] += 1
+                                Haptics.selection()
+                            }
+                        )
                     }
                     .onChange(of: selectedTab) { compact = false }
             }
         }
         .tint(AppTheme.accent)
         .sensoryFeedback(.selection, trigger: selectedTab)
+        .onChange(of: deepLinkRouter.pendingRoute, initial: true) { _, route in
+            guard let route else { return }
+            switch route {
+            case .home, .calendar, .report, .scheda:
+                selectedTab = .home
+            case .authCallback:
+                break
+            }
+        }
     }
 
     private var tabs: some View {
@@ -44,10 +64,14 @@ struct MainTabView: View {
                 Tab(tab.rawValue, systemImage: tab.symbol, value: tab) {
                     if #available(iOS 26, *) {
                         screen(tab)
+                            .environment(\.tabReselectToken, reselectCounts[tab, default: 0])
                     } else {
-                        screen(tab).toolbar(.hidden, for: .tabBar)
+                        screen(tab)
+                            .environment(\.tabReselectToken, reselectCounts[tab, default: 0])
+                            .toolbar(.hidden, for: .tabBar)
                     }
                 }
+                .badge(tab == .opzioni && syncManager.totalPendingCount > 0 ? syncManager.totalPendingCount : 0)
             }
         }
     }
@@ -67,6 +91,7 @@ struct MainTabView: View {
 
 extension EnvironmentValues {
     @Entry var compactPhoneBar: Binding<Bool>? = nil
+    @Entry var tabReselectToken: Int = 0
 }
 
 struct PhoneBarScroll: ViewModifier {
@@ -94,6 +119,8 @@ private struct PhoneTabBar: View {
     typealias Tab = MainTabView.AppTab
     @Binding var selection: Tab
     let compact: Bool
+    var pendingSyncCount: Int = 0
+    var onReselect: (Tab) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var dragX: CGFloat?
     private let tabs = Tab.allCases
@@ -109,10 +136,23 @@ private struct PhoneTabBar: View {
                 ForEach(tabs.indices, id: \.self) { index in
                     let tab = tabs[index]
                     Button {
-                        selection = tab
+                        if selection == tab {
+                            onReselect(tab)
+                        } else {
+                            selection = tab
+                        }
                     } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: tab.symbol).font(.headline)
+                            Image(systemName: tab.symbol)
+                                .font(.headline)
+                                .overlay(alignment: .topTrailing) {
+                                    if tab == .opzioni && pendingSyncCount > 0 {
+                                        Circle()
+                                            .fill(AppTheme.accent)
+                                            .frame(width: 8, height: 8)
+                                            .offset(x: 6, y: -3)
+                                    }
+                                }
                             Text(tab.rawValue).font(.caption2.bold()).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, minHeight: 52)

@@ -335,10 +335,29 @@ struct WeekdayStat: Identifiable, Equatable, Sendable {
     let count: Int
 }
 
+struct MuscleExerciseItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let sets: Int
+}
+
 struct MuscleGroupStat: Identifiable, Equatable, Sendable {
     let id: MuscleGroup
     let sets: Int
     let sharePercent: Double
+    let exercises: [MuscleExerciseItem]
+
+    init(
+        id: MuscleGroup,
+        sets: Int,
+        sharePercent: Double,
+        exercises: [MuscleExerciseItem] = []
+    ) {
+        self.id = id
+        self.sets = sets
+        self.sharePercent = sharePercent
+        self.exercises = exercises
+    }
 }
 
 struct TopExerciseStat: Identifiable, Equatable, Sendable {
@@ -369,6 +388,7 @@ struct PeriodicReportData: Equatable, Sendable {
     let totalVolumeKg: Double
     let volumeDeltaPercent: Double?
     let activeDaysCount: Int
+    let weeklyAverageSessions: Double
     let bestStreakInPeriod: Int
     let weekdayDistribution: [WeekdayStat]
     let muscleBreakdown: [MuscleGroupStat]

@@ -3,6 +3,7 @@ import SwiftUI
 struct WorkoutEditorView: View {
     let userId: String
     let existingScheda: Scheda?
+    let initialFolderIdSnapshot: String?
     let onSaved: ((Scheda, Bool) -> Void)?
 
     @Environment(SchedeStore.self) private var schedeStore
@@ -27,6 +28,14 @@ struct WorkoutEditorView: View {
 
     private var isCreateMode: Bool { existingScheda == nil }
 
+    private var hasUnsavedChanges: Bool {
+        if isCreateMode {
+            return !workoutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !exercises.isEmpty
+        }
+        guard let existing = existingScheda else { return false }
+        return workoutName != existing.nome || exercises != existing.exercises || selectedFolderId != initialFolderIdSnapshot
+    }
+
     init(
         userId: String,
         existingScheda: Scheda? = nil,
@@ -37,6 +46,7 @@ struct WorkoutEditorView: View {
     ) {
         self.userId = userId
         self.existingScheda = existingScheda
+        self.initialFolderIdSnapshot = initialFolderId
         self.onSaved = onSaved
 
         if let existingScheda {
@@ -163,56 +173,27 @@ struct WorkoutEditorView: View {
                                     }
                                     .buttonStyle(.plain)
 
-                                    if index < exercises.count - 1 && editMode == .inactive {
-                                        HStack(spacing: 8) {
-                                            Button {
-                                                Haptics.light()
-                                                transitionRestEditingIndex = index
-                                            } label: {
-                                                HStack(spacing: 6) {
-                                                    Image(systemName: exercise.transitionRestSeconds > 0 ? "clock.fill" : "clock")
-                                                        .foregroundStyle(
-                                                            exercise.transitionRestSeconds > 0 ? AppTheme.accent : AppTheme.subtleText)
-                                                    Text(
-                                                        exercise.transitionRestSeconds > 0
-                                                            ? "Pausa: \(formatDuration(exercise.transitionRestSeconds))"
-                                                            : "Pausa tra es."
-                                                    )
+                                    if index < exercises.count - 1 && editMode == .inactive && exercise.transitionRestSeconds > 0 {
+                                        Button {
+                                            Haptics.light()
+                                            transitionRestEditingIndex = index
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                Image(systemName: "clock.fill")
+                                                    .foregroundStyle(AppTheme.accent)
+                                                Text("Pausa: \(formatDuration(exercise.transitionRestSeconds))")
                                                     .font(.caption.monospacedDigit().weight(.semibold))
-                                                    .foregroundStyle(
-                                                        exercise.transitionRestSeconds > 0 ? AppTheme.accentLight : AppTheme.subtleText)
-                                                }
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 7)
-                                                .background(
-                                                    exercise.transitionRestSeconds > 0
-                                                        ? AppTheme.accent.opacity(0.12)
-                                                        : AppTheme.secondarySurface.opacity(0.6),
-                                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                )
-                                                .contentShape(Rectangle())
-                                            }
-                                            .buttonStyle(.plain)
-
-                                            Button {
-                                                Haptics.light()
-                                                insertExerciseAtIndex = index + 1
-                                            } label: {
-                                                Label("Aggiungi qui", systemImage: "plus")
-                                                    .font(.caption.weight(.bold))
                                                     .foregroundStyle(AppTheme.accentLight)
-                                                    .padding(.horizontal, 10)
-                                                    .padding(.vertical, 7)
-                                                    .background(
-                                                        AppTheme.accent.opacity(0.12),
-                                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                    )
-                                                    .contentShape(Rectangle())
                                             }
-                                            .buttonStyle(.plain)
-
-                                            Spacer(minLength: 0)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(
+                                                AppTheme.accent.opacity(0.12),
+                                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            )
+                                            .contentShape(Rectangle())
                                         }
+                                        .buttonStyle(.plain)
                                         .padding(.leading, 34)
                                     }
                                 }
@@ -237,6 +218,23 @@ struct WorkoutEditorView: View {
                                         editingExerciseIndex = index
                                     } label: {
                                         Label("Modifica", systemImage: "pencil")
+                                    }
+                                    if index < exercises.count - 1 {
+                                        Button {
+                                            transitionRestEditingIndex = index
+                                        } label: {
+                                            Label(
+                                                exercise.transitionRestSeconds > 0
+                                                    ? "Modifica pausa (\(formatDuration(exercise.transitionRestSeconds)))"
+                                                    : "Imposta pausa dopo",
+                                                systemImage: "clock"
+                                            )
+                                        }
+                                    }
+                                    Button {
+                                        insertExerciseAtIndex = index + 1
+                                    } label: {
+                                        Label("Aggiungi esercizio sotto", systemImage: "plus.circle")
                                     }
                                     Button {
                                         duplicateExercise(at: index)
@@ -302,7 +300,7 @@ struct WorkoutEditorView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Annulla") {
-                        if isCreateMode && (!workoutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !exercises.isEmpty) {
+                        if hasUnsavedChanges {
                             isExitAlertPresented = true
                         } else {
                             dismiss()
@@ -464,21 +462,27 @@ struct WorkoutEditorView: View {
                 }
             }
             .confirmationDialog(
-                "Hai una scheda non ancora salvata",
+                isCreateMode ? "Hai una scheda non ancora salvata" : "Hai modifiche non salvate",
                 isPresented: $isExitAlertPresented,
                 titleVisibility: .visible
             ) {
-                Button("Salva bozza ed esci") {
-                    if persistDraftIfNeeded() { dismiss() }
-                }
-                Button("Scarta bozza", role: .destructive) {
-                    WorkoutDraftStore.clear(userId: userId)
-                    dismiss()
+                if isCreateMode {
+                    Button("Salva bozza ed esci") {
+                        if persistDraftIfNeeded() { dismiss() }
+                    }
+                    Button("Scarta bozza", role: .destructive) {
+                        WorkoutDraftStore.clear(userId: userId)
+                        dismiss()
+                    }
+                } else {
+                    Button("Scarta modifiche", role: .destructive) {
+                        dismiss()
+                    }
                 }
                 Button("Continua a modificare", role: .cancel) {}
             }
         }
-        .interactiveDismissDisabled(isSaving)
+        .interactiveDismissDisabled(isSaving || hasUnsavedChanges)
         .disabled(isSaving)
         .onAppear {
             if let existingScheda, selectedFolderId == nil {
@@ -506,6 +510,31 @@ struct WorkoutEditorView: View {
                     Text(exercise.summaryLine)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(AppTheme.accentLight)
+                    if let subs = exercise.subExercises, !subs.isEmpty {
+                        let preview = subs.map { sub in
+                            let cleanName = sub.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let label = cleanName.isEmpty ? "Esercizio" : cleanName
+                            let metric =
+                                sub.type.isDurationBased
+                                ? (isMaxTarget(sub.durationSeconds) ? "MAX" : formatDuration(sub.durationSeconds))
+                                : (isMaxTarget(sub.reps) ? "MAX" : "\(sub.reps)")
+                            return "\(label) (\(metric))"
+                        }.joined(separator: " · ")
+                        Text(preview)
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.subtleText)
+                            .lineLimit(2)
+                    } else if let steps = exercise.pyramidSteps, !steps.isEmpty {
+                        let preview = steps.map { step in
+                            step.type.isDurationBased
+                                ? (isMaxTarget(step.durationSeconds) ? "MAX" : formatDuration(step.durationSeconds))
+                                : (isMaxTarget(step.reps) ? "MAX" : "\(step.reps)")
+                        }.joined(separator: " → ")
+                        Text(preview)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(AppTheme.subtleText)
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer()
@@ -525,6 +554,23 @@ struct WorkoutEditorView: View {
                             editingExerciseIndex = index
                         } label: {
                             Label("Modifica", systemImage: "pencil")
+                        }
+                        if index < exercises.count - 1 {
+                            Button {
+                                transitionRestEditingIndex = index
+                            } label: {
+                                Label(
+                                    exercise.transitionRestSeconds > 0
+                                        ? "Modifica pausa (\(formatDuration(exercise.transitionRestSeconds)))"
+                                        : "Imposta pausa dopo",
+                                    systemImage: "clock"
+                                )
+                            }
+                        }
+                        Button {
+                            insertExerciseAtIndex = index + 1
+                        } label: {
+                            Label("Aggiungi esercizio sotto", systemImage: "plus.circle")
                         }
                         Button {
                             moveExercise(at: index, offset: -1)

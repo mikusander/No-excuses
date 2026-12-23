@@ -41,6 +41,7 @@ struct EditHistoryNoteSheet: View {
     let onSave: (String) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var isEditorFocused: Bool
     @State private var text: String
     @State private var isSaving = false
     @State private var errorMessage: String?
@@ -57,39 +58,69 @@ struct EditHistoryNoteSheet: View {
         self.onSave = onSave
     }
 
+    private var hasText: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 AppTheme.background.ignoresSafeArea()
 
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(AppTheme.subtleText)
+                    HStack(alignment: .top, spacing: 10) {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.subtleText)
+                        Spacer(minLength: 8)
+                        if hasText {
+                            Button("Svuota") {
+                                Haptics.light()
+                                text = ""
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+                        }
+                    }
 
-                    TextEditor(text: $text)
-                        .scrollContentBackground(.hidden)
-                        .foregroundStyle(.white)
-                        .padding(12)
-                        .frame(minHeight: 180)
-                        .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(AppTheme.cardBorder, lineWidth: 1)
-                        )
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $text)
+                            .scrollContentBackground(.hidden)
+                            .foregroundStyle(.white)
+                            .focused($isEditorFocused)
+                            .padding(12)
+
+                        if text.isEmpty {
+                            Text("Scrivi una nota...")
+                                .font(.body)
+                                .foregroundStyle(AppTheme.subtleText.opacity(0.65))
+                                .padding(.horizontal, 17)
+                                .padding(.vertical, 20)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .frame(minHeight: 160, maxHeight: .infinity)
+                    .background(AppTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(isEditorFocused ? AppTheme.accent : AppTheme.cardBorder, lineWidth: isEditorFocused ? 1.5 : 1)
+                    )
 
                     if let errorMessage {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(.red)
                     }
-
-                    Spacer()
                 }
                 .padding(16)
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    isEditorFocused = true
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Annulla") { dismiss() }
@@ -107,8 +138,17 @@ struct EditHistoryNoteSheet: View {
                     }
                     .disabled(isSaving)
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fine") {
+                        isEditorFocused = false
+                    }
+                    .fontWeight(.semibold)
+                }
             }
         }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
     private func submit() async {

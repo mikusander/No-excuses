@@ -34,6 +34,8 @@ struct ActiveWorkoutCheckpoint: Codable, Equatable, Sendable {
     var generalNote: String
     var exerciseNotesByIndex: [Int: String]
     var savedAt: Date
+    var completedExerciseIds: [String]? = nil
+    var completedSlotsByExerciseId: [String: [Int]]? = nil
 }
 
 /// Allenamento completato in attesa di sincronizzazione verso Supabase (`workout_run` + `note_workout`).

@@ -172,9 +172,79 @@ enum PeriodicReportEngine {
             return (run, d)
         }
 
+        let dateRangeLabel = buildDateRangeLabel(
+            period: period,
+            start: currentStart ?? datedRuns.map(\.date).min(),
+            end: endOfToday
+        )
+
+        return buildReport(
+            datedRuns: datedRuns,
+            period: period,
+            currentStart: currentStart,
+            currentEnd: endOfToday,
+            previousRange: previousRange,
+            dateRangeLabel: dateRangeLabel,
+            summaryPeriodTitle: period.displayName,
+            isAllTime: period == .allTime,
+            calendar: cal
+        )
+    }
+
+    static func generateMonthReport(
+        from runs: [WorkoutRunDetail],
+        month: Date
+    ) -> PeriodicReportData {
+        let cal = italianCalendar()
+        let interval = cal.dateInterval(of: .month, for: month)
+        let start = interval?.start ?? cal.startOfDay(for: month)
+        let end = (interval?.end ?? start).addingTimeInterval(-1)
+
+        let previousRange: (start: Date, end: Date)?
+        if let prevMonthDate = cal.date(byAdding: .month, value: -1, to: start),
+            let prevInterval = cal.dateInterval(of: .month, for: prevMonthDate)
+        {
+            previousRange = (prevInterval.start, prevInterval.end.addingTimeInterval(-1))
+        } else {
+            previousRange = nil
+        }
+
+        let datedRuns = runs.compactMap { run -> (run: WorkoutRunDetail, date: Date)? in
+            guard let d = run.executionDate else { return nil }
+            return (run, d)
+        }
+
+        let monthTitle = month.formatted(
+            .dateTime.month(.wide).year().locale(Locale(identifier: "it_IT"))
+        ).capitalized
+
+        return buildReport(
+            datedRuns: datedRuns,
+            period: .days30,
+            currentStart: start,
+            currentEnd: end,
+            previousRange: previousRange,
+            dateRangeLabel: monthTitle,
+            summaryPeriodTitle: monthTitle,
+            isAllTime: false,
+            calendar: cal
+        )
+    }
+
+    private static func buildReport(
+        datedRuns: [(run: WorkoutRunDetail, date: Date)],
+        period: ReportPeriod,
+        currentStart: Date?,
+        currentEnd: Date,
+        previousRange: (start: Date, end: Date)?,
+        dateRangeLabel: String,
+        summaryPeriodTitle: String,
+        isAllTime: Bool,
+        calendar cal: Calendar
+    ) -> PeriodicReportData {
         let currentRuns: [(run: WorkoutRunDetail, date: Date)] = datedRuns.filter { item in
-            guard let start = currentStart else { return true }
-            return item.date >= start && item.date <= endOfToday
+            guard let start = currentStart else { return item.date <= currentEnd }
+            return item.date >= start && item.date <= currentEnd
         }
 
         let previousRuns: [(run: WorkoutRunDetail, date: Date)] = {
@@ -196,6 +266,7 @@ enum PeriodicReportEngine {
         var totalVolume: Double = 0
         var weekdayCounts = Array(repeating: 0, count: 7)  // 0=Lun ... 6=Dom
         var muscleSets: [MuscleGroup: Int] = [:]
+        var muscleExercises: [MuscleGroup: [String: (name: String, sets: Int)]] = [:]
         var exerciseAgg: [String: (name: String, sessions: Set<String>, totalSets: Int, bestWeight: Double?)] = [:]
         var activeDayKeys = Set<String>()
 
@@ -217,6 +288,13 @@ enum PeriodicReportEngine {
                 muscleSets[group, default: 0] += entry.setsCount
 
                 guard !entry.normalizedName.isEmpty else { continue }
+                var groupExMap = muscleExercises[group] ?? [:]
+                var groupEx = groupExMap[entry.normalizedName] ?? (name: entry.rawName, sets: 0)
+                groupEx.name = entry.rawName
+                groupEx.sets += entry.setsCount
+                groupExMap[entry.normalizedName] = groupEx
+                muscleExercises[group] = groupExMap
+
                 var exStat = exerciseAgg[entry.normalizedName] ?? (name: entry.rawName, sessions: [], totalSets: 0, bestWeight: nil)
                 exStat.name = entry.rawName
                 exStat.sessions.insert(item.run.id)
@@ -255,8 +333,20 @@ enum PeriodicReportEngine {
             volumeDeltaPercent = nil
         }
 
-        // Streak massima nel periodo
+        // Streak massima nel periodo (mantenuta per compatibilità modello)
         let bestStreak = computeBestStreak(activeDayKeys: activeDayKeys, calendar: cal)
+
+        // Media settimanale sessioni nel periodo
+        let spanDays: Double
+        if let start = currentStart {
+            spanDays = max(1.0, (currentEnd.timeIntervalSince(start) + 1.0) / 86_400.0)
+        } else if let earliest = currentRuns.map(\.date).min() {
+            spanDays = max(7.0, (currentEnd.timeIntervalSince(earliest) + 1.0) / 86_400.0)
+        } else {
+            spanDays = 7.0
+        }
+        let weeks = max(1.0, spanDays / 7.0)
+        let weeklyAverageSessions = sessionsCount > 0 ? Double(sessionsCount) / weeks : 0.0
 
         // Distribuzione giorni settimana
         let weekdayLabels = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
@@ -269,10 +359,19 @@ enum PeriodicReportEngine {
         let muscleStats =
             muscleSets
             .map { group, sets in
-                MuscleGroupStat(
+                let drilldown = (muscleExercises[group] ?? [:])
+                    .map { key, val in
+                        MuscleExerciseItem(id: key, name: val.name, sets: val.sets)
+                    }
+                    .sorted {
+                        if $0.sets != $1.sets { return $0.sets > $1.sets }
+                        return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+                    }
+                return MuscleGroupStat(
                     id: group,
                     sets: sets,
-                    sharePercent: (Double(sets) / Double(totalMuscleSets)) * 100.0
+                    sharePercent: (Double(sets) / Double(totalMuscleSets)) * 100.0,
+                    exercises: drilldown
                 )
             }
             .sorted { $0.sets > $1.sets }
@@ -300,14 +399,7 @@ enum PeriodicReportEngine {
         let personalRecords = computePeriodPRs(
             currentRuns: currentRuns,
             olderRuns: olderRunsForPR,
-            isAllTime: period == .allTime
-        )
-
-        // Intervallo date leggibile
-        let dateRangeLabel = buildDateRangeLabel(
-            period: period,
-            start: currentStart ?? datedRuns.map(\.date).min(),
-            end: endOfToday
+            isAllTime: isAllTime
         )
 
         // Insight automatici in italiano
@@ -339,12 +431,12 @@ enum PeriodicReportEngine {
 
         // Riepilogo testuale condivisibile
         let shareLines: [String] = [
-            "No-Excuses — Report \(period.displayName) (\(dateRangeLabel))",
+            "No-Excuses — Report \(summaryPeriodTitle) (\(dateRangeLabel))",
             "• Sessioni: \(sessionsCount)",
             "• Durata totale: \(formatDurationCompact(totalDuration)) (media \(formatDurationCompact(averageDuration)))",
             "• Serie totali: \(totalSets)",
             "• Volume stimato: \(formatVolumeKg(totalVolume))",
-            "• Giorni attivi: \(activeDayKeys.count) (streak max: \(bestStreak)g)",
+            "• Media settimanale: \(formatWeeklyAverage(weeklyAverageSessions)) / sett. (\(activeDayKeys.count) giorni attivi)",
             personalRecords.isEmpty ? nil : "• Record nel periodo: \(personalRecords.count)",
         ].compactMap { $0 }
 
@@ -361,6 +453,7 @@ enum PeriodicReportEngine {
             totalVolumeKg: totalVolume,
             volumeDeltaPercent: volumeDeltaPercent,
             activeDaysCount: activeDayKeys.count,
+            weeklyAverageSessions: weeklyAverageSessions,
             bestStreakInPeriod: bestStreak,
             weekdayDistribution: weekdayStats,
             muscleBreakdown: muscleStats,
@@ -377,6 +470,15 @@ enum PeriodicReportEngine {
         guard volume.isFinite else { return "—" }
         let formatted = volume.formatted(.number.locale(Locale(identifier: "it_IT")).precision(.fractionLength(0)))
         return "\(formatted) kg"
+    }
+
+    static func formatWeeklyAverage(_ value: Double) -> String {
+        guard value.isFinite else { return "—" }
+        return value.formatted(
+            .number
+                .locale(Locale(identifier: "it_IT"))
+                .precision(.fractionLength(1))
+        )
     }
 
     private static func computePeriodPRs(

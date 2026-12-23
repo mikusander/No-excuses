@@ -8,7 +8,10 @@ struct RepCounterSheet: View {
     let onConfirm: (Int) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var service = RepCounterService()
+    @State private var repFlashActive = false
+    @State private var flashTask: Task<Void, Never>?
 
     private let skeletonConnections: [(String, String)] = [
         ("neck", "leftShoulder"),
@@ -26,12 +29,32 @@ struct RepCounterSheet: View {
         ("rightKnee", "rightAnkle"),
     ]
 
+    private var framingHint: String {
+        switch service.profile {
+        case .pushup:
+            return "Inquadra il corpo di lato o in diagonale con spalle e gomiti visibili."
+        case .pullCurl:
+            return "Inquadra busto e braccia frontalmente per rilevare la flessione."
+        case .squat:
+            return "Inquadra tutto il corpo di lato con anche, ginocchia e caviglie visibili."
+        case .overhead:
+            return "Inquadra busto e braccia frontalmente lasciando spazio sopra la testa."
+        case .generic:
+            return "Inquadra l'intero corpo ben illuminato mantenendo la fotocamera stabile."
+        }
+    }
+
+    private var progressFraction: Double {
+        guard targetReps > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(service.repCount) / Double(targetReps)))
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 AppTheme.background.ignoresSafeArea()
 
-                VStack(spacing: 14) {
+                VStack(spacing: 12) {
                     // Selettore modalità
                     Picker(
                         "Modalità",
@@ -47,7 +70,7 @@ struct RepCounterSheet: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
 
-                    // Area centrale sensore / fotocamera
+                    // Area centrale sensore / fotocamera (flessibile e più ampia)
                     ZStack {
                         if service.mode == .cameraPose {
                             cameraStageView
@@ -55,35 +78,44 @@ struct RepCounterSheet: View {
                             motionStageView
                         }
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 270)
+                    .frame(maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .strokeBorder(AppTheme.cardBorder, lineWidth: 1)
+                            .strokeBorder(
+                                repFlashActive ? AppTheme.Semantic.success : AppTheme.cardBorder,
+                                lineWidth: repFlashActive ? 4 : 1
+                            )
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: repFlashActive)
                     )
                     .padding(.horizontal, 16)
 
                     if let error = service.errorMessage {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(AppTheme.Semantic.warning)
                             .padding(.horizontal, 16)
                     }
 
-                    // Contatore grande (zero pulsanti -/+ sotto il contatore: il conteggio avviene via AI/Sensore)
-                    VStack(spacing: 10) {
+                    // Contatore grande + barra progresso target
+                    VStack(spacing: 8) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("\(service.repCount)")
-                                .font(.system(size: 64, weight: .black, design: .rounded))
+                                .font(.system(size: 60, weight: .black, design: .rounded))
                                 .monospacedDigit()
-                                .foregroundStyle(.white)
+                                .foregroundStyle(repFlashActive ? AppTheme.Semantic.success : .white)
                                 .contentTransition(.numericText())
                                 .animation(.snappy, value: service.repCount)
 
                             Text(targetReps > 0 ? "/ \(targetReps)" : "MAX")
                                 .font(.title2.weight(.bold))
                                 .foregroundStyle(AppTheme.accent)
+                        }
+
+                        if targetReps > 0 {
+                            ProgressView(value: progressFraction)
+                                .tint(service.repCount >= targetReps ? AppTheme.Semantic.success : AppTheme.accent)
+                                .padding(.horizontal, 40)
                         }
 
                         Button {
@@ -105,7 +137,7 @@ struct RepCounterSheet: View {
                             ForEach(RepExerciseProfile.allCases) { profile in
                                 let isSelected = service.profile == profile
                                 Button {
-                                    Haptics.light()
+                                    Haptics.selection()
                                     service.profile = profile
                                 } label: {
                                     Text(profile.displayName)
@@ -131,8 +163,6 @@ struct RepCounterSheet: View {
                             .padding(.horizontal, 20)
                     }
 
-                    Spacer(minLength: 0)
-
                     // CTA in basso
                     LiquidGlassContainer(spacing: 10) {
                         HStack(spacing: 10) {
@@ -146,7 +176,7 @@ struct RepCounterSheet: View {
                                 Label(service.isRunning ? "Pausa" : "Avvia", systemImage: service.isRunning ? "pause.fill" : "play.fill")
                                     .font(.headline.weight(.bold))
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: 36)
+                                    .frame(minHeight: 36)
                             }
                             .appleSecondaryButtonStyle()
 
@@ -159,7 +189,7 @@ struct RepCounterSheet: View {
                                 Label("Conferma Set", systemImage: "checkmark.circle.fill")
                                     .font(.headline.weight(.bold))
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: 36)
+                                    .frame(minHeight: 36)
                             }
                             .applePrimaryButtonStyle()
                         }
@@ -179,6 +209,10 @@ struct RepCounterSheet: View {
                     }
                 }
             }
+            .onChange(of: service.repCount) { oldCount, newCount in
+                guard newCount > oldCount else { return }
+                triggerRepFlash()
+            }
             .onAppear {
                 service.profile = profile ?? RepExerciseProfile.infer(from: exerciseName)
                 service.targetReps = targetReps
@@ -195,9 +229,20 @@ struct RepCounterSheet: View {
                 service.start()
             }
             .onDisappear {
+                flashTask?.cancel()
                 service.onTargetReached = nil
                 service.stop()
             }
+        }
+    }
+
+    private func triggerRepFlash() {
+        flashTask?.cancel()
+        repFlashActive = true
+        flashTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(320))
+            guard !Task.isCancelled else { return }
+            repFlashActive = false
         }
     }
 
@@ -219,7 +264,7 @@ struct RepCounterSheet: View {
                     var path = Path()
                     path.move(to: screenPoint(s))
                     path.addLine(to: screenPoint(e))
-                    context.stroke(path, with: .color(AppTheme.accent), lineWidth: 3.5)
+                    context.stroke(path, with: .color(repFlashActive ? AppTheme.Semantic.success : AppTheme.accent), lineWidth: 3.5)
                 }
 
                 for point in pose.joints.values {
@@ -230,7 +275,7 @@ struct RepCounterSheet: View {
             }
             .allowsHitTesting(false)
 
-            // Overlay stato e flip camera
+            // Overlay stato, guida inquadratura e flip camera
             VStack {
                 HStack {
                     phaseBadge
@@ -249,15 +294,15 @@ struct RepCounterSheet: View {
 
                 Spacer()
 
-                if let status = service.statusMessage {
-                    Text(status)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.black.opacity(0.65), in: Capsule())
-                        .padding(.bottom, 10)
-                }
+                Text(service.statusMessage ?? framingHint)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.68), in: Capsule())
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
             }
         }
     }
@@ -268,17 +313,17 @@ struct RepCounterSheet: View {
 
             Image(systemName: "iphone.radiowaves.left.and.right")
                 .font(.system(size: 52))
-                .foregroundStyle(AppTheme.accent)
-                .symbolEffect(.pulse, isActive: service.isRunning)
+                .foregroundStyle(repFlashActive ? AppTheme.Semantic.success : AppTheme.accent)
+                .symbolEffect(.pulse, isActive: service.isRunning && !reduceMotion)
 
             VStack(spacing: 6) {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.12))
                         Capsule()
-                            .fill(AppTheme.accent)
+                            .fill(repFlashActive ? AppTheme.Semantic.success : AppTheme.accent)
                             .frame(width: max(8, geo.size.width * service.motionLevel))
-                            .animation(.easeOut(duration: 0.12), value: service.motionLevel)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: service.motionLevel)
                     }
                 }
                 .frame(height: 10)
@@ -302,7 +347,7 @@ struct RepCounterSheet: View {
     private var phaseBadge: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(service.phase == .eccentric ? .orange : (service.phase == .concentric ? .green : AppTheme.accent))
+                .fill(service.phase == .eccentric ? .orange : (service.phase == .concentric ? AppTheme.Semantic.success : AppTheme.accent))
                 .frame(width: 8, height: 8)
             Text("\(service.phase.rawValue) · \(service.currentMetricLabel)")
                 .font(.caption2.monospacedDigit().weight(.black))

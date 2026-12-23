@@ -11,6 +11,7 @@ final class WorkoutNotificationManager: NSObject, UNUserNotificationCenterDelega
     static let restIdentifier = "noexcuses.workout.rest"
     static let emomIdentifier = "noexcuses.workout.emom"
     static let isometryIdentifier = "noexcuses.workout.isometry"
+    static let freeModeIdentifier = "noexcuses.freemode.rest"
 
     private static let enabledKey = "noexcuses_native_notifications_enabled"
 
@@ -83,7 +84,7 @@ final class WorkoutNotificationManager: NSObject, UNUserNotificationCenterDelega
     }
 
     func cancelAllWorkoutNotifications() {
-        let ids = [Self.restIdentifier, Self.emomIdentifier, Self.isometryIdentifier]
+        let ids = [Self.restIdentifier, Self.emomIdentifier, Self.isometryIdentifier, Self.freeModeIdentifier]
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ids)
         center.removeDeliveredNotifications(withIdentifiers: ids)

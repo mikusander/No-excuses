@@ -46,6 +46,8 @@ struct ExerciseEditorSheet: View {
 
     @State private var draft: Exercise
     @State private var weightText: String
+    @State private var subWeightTexts: [String: String]
+    @State private var pyramidWeightTexts: [String: String]
     @State private var suggestions: [Exercise] = []
     @State private var validationError: String?
 
@@ -65,7 +67,19 @@ struct ExerciseEditorSheet: View {
         self.suggestionsProvider = suggestionsProvider
         self.onSave = onSave
         self._draft = State(initialValue: exercise)
-        self._weightText = State(initialValue: Self.formatWeightInput(exercise.weightKg))
+        self._weightText = State(initialValue: QuickWeightEditSheet.formatWeightInput(exercise.weightKg))
+
+        var subMap: [String: String] = [:]
+        for sub in exercise.subExercises ?? [] {
+            subMap[sub.id] = QuickWeightEditSheet.formatWeightInput(sub.weightKg)
+        }
+        self._subWeightTexts = State(initialValue: subMap)
+
+        var pyrMap: [String: String] = [:]
+        for step in exercise.pyramidSteps ?? [] {
+            pyrMap[step.id] = QuickWeightEditSheet.formatWeightInput(step.weightKg)
+        }
+        self._pyramidWeightTexts = State(initialValue: pyrMap)
     }
 
     var body: some View {
@@ -95,7 +109,6 @@ struct ExerciseEditorSheet: View {
                         .pickerStyle(.menu)
                     }
                     .listRowBackground(AppTheme.card)
-
                 }
 
                 // Sezioni specifiche per tipologia
@@ -109,18 +122,42 @@ struct ExerciseEditorSheet: View {
                 case .reps, .isometry, .cardio:
                     singleExerciseSections
                 }
-
-                if let validationError {
-                    Section {
-                        Label(validationError, systemImage: "exclamationmark.circle.fill")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.red)
-                            .listRowBackground(Color.red.opacity(0.14))
-                    }
-                }
             }
             .scrollContentBackground(.hidden)
             .background(AppTheme.background.ignoresSafeArea())
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let validationError {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(AppTheme.Semantic.danger)
+                        Text(validationError)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(AppTheme.Semantic.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button {
+                            self.validationError = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(AppTheme.Semantic.danger)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Chiudi avviso")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(AppTheme.Semantic.danger.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(AppTheme.Semantic.danger.opacity(0.5), lineWidth: 1)
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+                    .background(AppTheme.background.opacity(0.95))
+                }
+            }
             .navigationTitle(isNew ? "Nuovo Esercizio" : "Modifica Esercizio")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -150,11 +187,12 @@ struct ExerciseEditorSheet: View {
     @ViewBuilder
     private var singleExerciseSections: some View {
         Section("Dettagli") {
-            modePicker(
+            modeSelector(
                 selection: Binding(
                     get: { currentMode },
                     set: { convertExercise(to: $0.singleExerciseType) }
-                ))
+                )
+            )
             TextField("Nome esercizio (es. Panca Piana)", text: $draft.name)
                 .onChange(of: draft.name) { _, newValue in
                     suggestions = suggestionsProvider(newValue).filter { $0.type == draft.type }
@@ -174,7 +212,7 @@ struct ExerciseEditorSheet: View {
                             draft.durationSeconds = item.durationSeconds
                             draft.restSeconds = item.restSeconds
                             draft.weightKg = item.weightKg
-                            weightText = Self.formatWeightInput(item.weightKg)
+                            weightText = QuickWeightEditSheet.formatWeightInput(item.weightKg)
                             suggestions = []
                             Haptics.light()
                         } label: {
@@ -238,7 +276,7 @@ struct ExerciseEditorSheet: View {
         }
     }
 
-    // MARK: - EMOM (Set e Round rigorosamente separati, NO preset rapidi, NO badge ripetuti)
+    // MARK: - EMOM
 
     @ViewBuilder
     private var emomSections: some View {
@@ -308,27 +346,28 @@ struct ExerciseEditorSheet: View {
     private func subExercisesSection(title: String, minCount: Int) -> some View {
         Section(title) {
             let subs = draft.subExercises ?? []
-            ForEach(Array(subs.enumerated()), id: \.element.id) { idx, _ in
+            ForEach(Array(subs.enumerated()), id: \.element.id) { idx, sub in
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         TextField("Nome esercizio \(idx + 1)", text: subNameBinding(idx))
                             .font(.subheadline.weight(.semibold))
                         if liveTemplate == nil && subs.count > minCount {
                             Button(role: .destructive) {
+                                subWeightTexts.removeValue(forKey: sub.id)
                                 draft.subExercises?.remove(at: idx)
                             } label: {
                                 Image(systemName: "trash")
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(AppTheme.Semantic.danger)
                             }
                             .buttonStyle(.plain)
                         }
                     }
 
-                    modePicker(selection: subTypeBinding(idx))
+                    modeSelector(selection: subTypeBinding(idx))
 
-                    if let sub = draft.subExercises?[safeIndex: idx] {
+                    if let currentSub = draft.subExercises?[safeIndex: idx] {
                         targetFields(
-                            mode: sub.type, reps: subRepsBinding(idx), duration: subDurationBinding(idx)
+                            mode: currentSub.type, reps: subRepsBinding(idx), duration: subDurationBinding(idx)
                         )
                     }
 
@@ -349,7 +388,9 @@ struct ExerciseEditorSheet: View {
 
             Button {
                 var list = draft.subExercises ?? []
-                list.append(SubExercise(name: "", type: .reps, reps: 10, durationSeconds: 0, weightKg: nil))
+                let created = SubExercise(name: "", type: .reps, reps: 10, durationSeconds: 0, weightKg: nil)
+                subWeightTexts[created.id] = ""
+                list.append(created)
                 draft.subExercises = list
                 Haptics.light()
             } label: {
@@ -380,7 +421,7 @@ struct ExerciseEditorSheet: View {
 
         Section("Step Piramidali") {
             let steps = draft.pyramidSteps ?? []
-            ForEach(Array(steps.enumerated()), id: \.element.id) { idx, _ in
+            ForEach(Array(steps.enumerated()), id: \.element.id) { idx, step in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Step \(idx + 1)")
@@ -389,20 +430,21 @@ struct ExerciseEditorSheet: View {
                         Spacer()
                         if liveTemplate == nil && steps.count > 1 {
                             Button(role: .destructive) {
+                                pyramidWeightTexts.removeValue(forKey: step.id)
                                 draft.pyramidSteps?.remove(at: idx)
                             } label: {
                                 Image(systemName: "trash")
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(AppTheme.Semantic.danger)
                             }
                             .buttonStyle(.plain)
                         }
                     }
 
-                    modePicker(selection: pyramidTypeBinding(idx))
+                    modeSelector(selection: pyramidTypeBinding(idx))
 
-                    if let step = draft.pyramidSteps?[safeIndex: idx] {
+                    if let currentStep = draft.pyramidSteps?[safeIndex: idx] {
                         targetFields(
-                            mode: step.type,
+                            mode: currentStep.type,
                             reps: pyramidStepBinding(idx, \.reps, fallback: 10),
                             duration: pyramidStepBinding(idx, \.durationSeconds, fallback: 30)
                         )
@@ -426,14 +468,15 @@ struct ExerciseEditorSheet: View {
                 var list = draft.pyramidSteps ?? []
                 let last = list.last
                 let nextReps = last.map { $0.reps > 0 ? min($0.reps, 295) + 5 : 10 } ?? 10
-                list.append(
-                    PyramidStep(
-                        type: last?.type ?? .reps,
-                        reps: nextReps,
-                        durationSeconds: last?.durationSeconds ?? 30,
-                        restSeconds: last?.restSeconds ?? 60,
-                        weightKg: last?.weightKg
-                    ))
+                let created = PyramidStep(
+                    type: last?.type ?? .reps,
+                    reps: nextReps,
+                    durationSeconds: last?.durationSeconds ?? 30,
+                    restSeconds: last?.restSeconds ?? 60,
+                    weightKg: last?.weightKg
+                )
+                pyramidWeightTexts[created.id] = QuickWeightEditSheet.formatWeightInput(created.weightKg)
+                list.append(created)
                 draft.pyramidSteps = list
                 Haptics.light()
             } label: {
@@ -454,14 +497,55 @@ struct ExerciseEditorSheet: View {
         }
     }
 
-    private func modePicker(selection: Binding<SubExerciseType>) -> some View {
-        Picker("Modalità", selection: selection) {
+    /// Scelta diretta a 3 pillole con icona (Ripetizioni / Isometria / Cardio).
+    private func modeSelector(selection: Binding<SubExerciseType>) -> some View {
+        let disabled = liveTemplate != nil
+        return HStack(spacing: 6) {
             ForEach(SubExerciseType.allCases, id: \.self) { mode in
-                Text(mode.displayName).tag(mode)
+                let isSelected = selection.wrappedValue == mode
+                Button {
+                    guard !disabled else { return }
+                    Haptics.selection()
+                    selection.wrappedValue = mode
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: icon(for: mode))
+                            .font(.caption2.weight(.bold))
+                        Text(shortLabel(for: mode))
+                            .font(.caption.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .foregroundStyle(isSelected ? .black : .white.opacity(disabled ? 0.45 : 0.88))
+                    .background(
+                        isSelected ? AppTheme.accent : AppTheme.secondarySurface,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(disabled)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .pickerStyle(.menu)
-        .disabled(liveTemplate != nil)
+        .padding(.vertical, 2)
+    }
+
+    private func icon(for mode: SubExerciseType) -> String {
+        switch mode {
+        case .reps: return "dumbbell.fill"
+        case .isometry: return "timer"
+        case .cardio: return "heart.fill"
+        }
+    }
+
+    private func shortLabel(for mode: SubExerciseType) -> String {
+        switch mode {
+        case .reps: return "Reps"
+        case .isometry: return "Isometria"
+        case .cardio: return "Cardio"
+        }
     }
 
     @ViewBuilder
@@ -506,7 +590,7 @@ struct ExerciseEditorSheet: View {
                 type: currentMode,
                 reps: firstStep?.reps ?? draft.reps,
                 durationSeconds: firstStep?.durationSeconds ?? draft.durationSeconds,
-                weightKg: firstStep?.weightKg ?? Self.parseWeight(weightText),
+                weightKg: firstStep?.weightKg ?? QuickWeightEditSheet.parseWeight(weightText),
                 instructionNote: firstStep?.instructionNote ?? draft.instructionNote
             )
 
@@ -528,6 +612,10 @@ struct ExerciseEditorSheet: View {
             while subs.count < minCount { subs.append(SubExercise(name: "")) }
             draft.subExercises = subs
             draft.pyramidSteps = nil
+            subWeightTexts = Dictionary(
+                uniqueKeysWithValues: subs.map { ($0.id, QuickWeightEditSheet.formatWeightInput($0.weightKg)) }
+            )
+            pyramidWeightTexts = [:]
             if newType == .emom {
                 draft.sets = 1
                 draft.emomRounds = 10
@@ -540,7 +628,7 @@ struct ExerciseEditorSheet: View {
             }
         case .pyramid:
             draft.sets = 1
-            draft.pyramidSteps = [
+            let steps = [
                 PyramidStep(
                     type: target.type, reps: target.reps, durationSeconds: target.durationSeconds,
                     restSeconds: draft.restSeconds, weightKg: target.weightKg),
@@ -548,6 +636,11 @@ struct ExerciseEditorSheet: View {
                     type: target.type, reps: min(target.reps, 295) + 5,
                     durationSeconds: target.durationSeconds, restSeconds: draft.restSeconds, weightKg: target.weightKg),
             ]
+            draft.pyramidSteps = steps
+            pyramidWeightTexts = Dictionary(
+                uniqueKeysWithValues: steps.map { ($0.id, QuickWeightEditSheet.formatWeightInput($0.weightKg)) }
+            )
+            subWeightTexts = [:]
             draft.restSeconds = 0
             draft.subExercises = nil
         case .reps, .isometry, .cardio:
@@ -555,7 +648,7 @@ struct ExerciseEditorSheet: View {
                 if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.name = target.name }
                 draft.reps = target.reps
                 draft.durationSeconds = target.durationSeconds
-                weightText = Self.formatWeightInput(target.weightKg)
+                weightText = QuickWeightEditSheet.formatWeightInput(target.weightKg)
             } else if sourceType == .reps && draft.durationSeconds == 0 {
                 draft.durationSeconds = 30
             } else if newType == .reps && draft.reps == 0 {
@@ -563,6 +656,8 @@ struct ExerciseEditorSheet: View {
             }
             draft.subExercises = nil
             draft.pyramidSteps = nil
+            subWeightTexts = [:]
+            pyramidWeightTexts = [:]
         }
     }
 
@@ -574,7 +669,7 @@ struct ExerciseEditorSheet: View {
                 Haptics.error()
                 return
             }
-            draft.weightKg = Self.parseWeight(weightText)
+            draft.weightKg = QuickWeightEditSheet.parseWeight(weightText)
         case .emom:
             if (draft.subExercises ?? []).isEmpty {
                 validationError = "Aggiungi almeno 1 esercizio nell'EMOM."
@@ -652,8 +747,15 @@ struct ExerciseEditorSheet: View {
 
     private func subWeightBinding(_ idx: Int) -> Binding<String> {
         Binding(
-            get: { Self.formatWeightInput(draft.subExercises?[safeIndex: idx]?.weightKg) },
-            set: { if draft.subExercises?.indices.contains(idx) == true { draft.subExercises?[idx].weightKg = Self.parseWeight($0) } }
+            get: {
+                guard let sub = draft.subExercises?[safeIndex: idx] else { return "" }
+                return subWeightTexts[sub.id] ?? QuickWeightEditSheet.formatWeightInput(sub.weightKg)
+            },
+            set: { newValue in
+                guard let sub = draft.subExercises?[safeIndex: idx] else { return }
+                subWeightTexts[sub.id] = newValue
+                draft.subExercises?[idx].weightKg = QuickWeightEditSheet.parseWeight(newValue)
+            }
         )
     }
 
@@ -701,22 +803,16 @@ struct ExerciseEditorSheet: View {
 
     private func pyramidWeightBinding(_ idx: Int) -> Binding<String> {
         Binding(
-            get: { Self.formatWeightInput(draft.pyramidSteps?[safeIndex: idx]?.weightKg) },
-            set: { if draft.pyramidSteps?.indices.contains(idx) == true { draft.pyramidSteps?[idx].weightKg = Self.parseWeight($0) } }
+            get: {
+                guard let step = draft.pyramidSteps?[safeIndex: idx] else { return "" }
+                return pyramidWeightTexts[step.id] ?? QuickWeightEditSheet.formatWeightInput(step.weightKg)
+            },
+            set: { newValue in
+                guard let step = draft.pyramidSteps?[safeIndex: idx] else { return }
+                pyramidWeightTexts[step.id] = newValue
+                draft.pyramidSteps?[idx].weightKg = QuickWeightEditSheet.parseWeight(newValue)
+            }
         )
-    }
-
-    private static func formatWeightInput(_ weight: Double?) -> String {
-        guard let weight, weight > 0 else { return "" }
-        return String(format: "%g", weight).replacingOccurrences(of: ".", with: ",")
-    }
-
-    private static func parseWeight(_ raw: String) -> Double? {
-        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        guard !normalized.isEmpty, let value = Double(normalized), value.isFinite, value > 0, value < 1_000_000 else {
-            return nil
-        }
-        return (value * 100).rounded() / 100
     }
 }
 

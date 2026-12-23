@@ -10,17 +10,29 @@ struct SettingsView: View {
     @Environment(HistoryStore.self) private var historyStore
     @Environment(WorkoutSyncManager.self) private var syncManager
     @Environment(NetworkMonitor.self) private var networkMonitor
+    @Environment(\.openURL) private var openURL
 
     @State private var audioManager = WorkoutAudioManager.shared
     @State private var voiceCoach = WorkoutVoiceCoach.shared
     @State private var notificationManager = WorkoutNotificationManager.shared
+    @State private var preferences = AppPreferences.shared
 
     @State private var isEditingName = false
     @State private var nameDraft = ""
     @State private var isSavingName = false
     @State private var nameFeedback: String?
     @State private var notificationWarning: String?
+    @State private var isNotificationsDenied = false
     @State private var syncFeedback: String?
+    @State private var isResetPasswordPresented = false
+    @State private var isSyncInspectorPresented = false
+    @State private var isLogoutConfirmPresented = false
+
+    private var appVersionLabel: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return "\(short) (\(build))"
+    }
 
     var body: some View {
         NavigationStack {
@@ -91,6 +103,93 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(nameFeedback.contains("Errore") ? .red : .green)
                         }
+
+                        Button {
+                            Haptics.light()
+                            isResetPasswordPresented = true
+                        } label: {
+                            HStack {
+                                Label {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Cambia password")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(networkMonitor.isOnline ? .white : AppTheme.subtleText)
+                                        if !networkMonitor.isOnline {
+                                            Text("Richiede connessione internet")
+                                                .font(.caption2)
+                                                .foregroundStyle(AppTheme.subtleText)
+                                        }
+                                    }
+                                } icon: {
+                                    Image(systemName: "lock.rotation")
+                                        .foregroundStyle(networkMonitor.isOnline ? AppTheme.accent : AppTheme.subtleText)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(AppTheme.subtleText)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!networkMonitor.isOnline)
+                    }
+                    .listRowBackground(AppTheme.card)
+
+                    // Preferenze Allenamento
+                    Section("Allenamento") {
+                        Stepper(value: $preferences.weeklyGoalDays, in: 1...7) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Obiettivo settimanale")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Text(
+                                    "\(preferences.weeklyGoalDays) \(preferences.weeklyGoalDays == 1 ? "giorno" : "giorni") / sett."
+                                )
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.accentLight)
+                            }
+                        }
+                        .tint(AppTheme.accent)
+                        .onChange(of: preferences.weeklyGoalDays) { _, _ in
+                            Haptics.selection()
+                            homeStore.refreshWidgetSnapshot()
+                        }
+
+                        Toggle(isOn: $preferences.autoStartRestAfterDurationTimer) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Avvio automatico recupero")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Text("Avvia subito il recupero al termine di isometrie e cardio")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.subtleText)
+                            }
+                        }
+                        .tint(AppTheme.accent)
+
+                        Toggle(isOn: $preferences.keepScreenAwakeDuringWorkout) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Mantieni schermo attivo")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Text("Impedisce il blocco schermo durante workout e modalità libera")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.subtleText)
+                            }
+                        }
+                        .tint(AppTheme.accent)
+
+                        Toggle(isOn: $preferences.hapticsEnabled) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Feedback aptico")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Text("Vibrazioni su pulsanti, timer e traguardi")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.subtleText)
+                            }
+                        }
+                        .tint(AppTheme.accent)
                     }
                     .listRowBackground(AppTheme.card)
 
@@ -162,11 +261,13 @@ struct SettingsView: View {
                     }
                     .listRowBackground(AppTheme.card)
 
-                    // Notifiche iPhone
+                    // Importazione
                     Section("Importazione") {
                         NavigationLink("Correzioni salvate") { ImportCorrectionList(userId: userId) }
                     }
+                    .listRowBackground(AppTheme.card)
 
+                    // Notifiche iPhone
                     Section("Notifiche iPhone") {
                         Toggle(
                             isOn: Binding(
@@ -185,11 +286,25 @@ struct SettingsView: View {
                                     .foregroundStyle(AppTheme.subtleText)
                             }
                         }
+                        .tint(AppTheme.accent)
 
                         if let notificationWarning {
                             Text(notificationWarning)
                                 .font(.caption)
                                 .foregroundStyle(.orange)
+                        }
+
+                        if isNotificationsDenied {
+                            Button {
+                                Haptics.light()
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    openURL(url)
+                                }
+                            } label: {
+                                Label("Apri Impostazioni iOS", systemImage: "gearshape.arrow.triangle.2.circlepath")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(AppTheme.accent)
+                            }
                         }
                     }
                     .listRowBackground(AppTheme.card)
@@ -198,9 +313,34 @@ struct SettingsView: View {
                     Section("Sincronizzazione Offline") {
                         LabeledContent("Connessione", value: networkMonitor.connectionLabel)
                         LabeledContent("Schede / Sessioni in cache", value: "\(schedeStore.schede.count) / \(historyStore.runs.count)")
-                        if syncManager.totalPendingCount > 0 {
-                            LabeledContent("In coda offline", value: "\(syncManager.totalPendingCount)")
+
+                        Button {
+                            Haptics.light()
+                            isSyncInspectorPresented = true
+                        } label: {
+                            HStack {
+                                Label("Coda offline", systemImage: "tray.full")
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                if syncManager.totalPendingCount > 0 {
+                                    Text("\(syncManager.totalPendingCount)")
+                                        .font(.caption.monospacedDigit().weight(.black))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(.orange, in: Capsule())
+                                } else {
+                                    Text("Vuota")
+                                        .font(.subheadline)
+                                        .foregroundStyle(AppTheme.subtleText)
+                                }
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(AppTheme.subtleText)
+                            }
                         }
+                        .buttonStyle(.plain)
+
                         if let lastSync = syncManager.lastSyncDate {
                             LabeledContent("Ultima sincronizzazione", value: lastSync.formatted(date: .omitted, time: .shortened))
                         }
@@ -240,9 +380,11 @@ struct SettingsView: View {
                     }
                     .listRowBackground(AppTheme.card)
 
+                    // Logout con conferma
                     Section {
                         Button(role: .destructive) {
-                            Task { await authStore.signOut() }
+                            Haptics.warning()
+                            isLogoutConfirmPresented = true
                         } label: {
                             Label("Esci dall'account", systemImage: "rectangle.portrait.and.arrow.right")
                                 .frame(maxWidth: .infinity, alignment: .center)
@@ -250,18 +392,46 @@ struct SettingsView: View {
                         }
                     }
                     .listRowBackground(AppTheme.card)
+
+                    // Footer versione app
+                    Section {
+                        Text("No Excuses v\(appVersionLabel)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(AppTheme.subtleText)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .listRowBackground(Color.clear)
                 }
                 .modifier(PhoneBarScroll())
                 .scrollContentBackground(.hidden)
             }
             .navigationTitle("Opzioni")
+            .sheet(isPresented: $isResetPasswordPresented) {
+                ResetPasswordSheet()
+            }
+            .sheet(isPresented: $isSyncInspectorPresented) {
+                SyncQueueInspectorSheet(userId: userId)
+            }
+            .alert("Uscire dall'account?", isPresented: $isLogoutConfirmPresented) {
+                Button("Annulla", role: .cancel) {}
+                Button("Esci", role: .destructive) {
+                    Task { await authStore.signOut() }
+                }
+            } message: {
+                if syncManager.totalPendingCount > 0 {
+                    Text(
+                        "Hai \(syncManager.totalPendingCount) modifiche offline non ancora sincronizzate. Resteranno salvate su questo dispositivo fino al prossimo accesso con questo account. Vuoi uscire comunque?"
+                    )
+                } else {
+                    Text("Vuoi disconnetterti dal tuo account No Excuses?")
+                }
+            }
             .task {
                 syncManager.refreshCounts(userId: userId)
-                if notificationManager.isNotificationsEnabled {
-                    let status = await notificationManager.checkAuthorizationStatus()
-                    if status == .denied {
-                        notificationWarning = "Abilita le notifiche in Impostazioni iPhone > No Excuses."
-                    }
+                let status = await notificationManager.checkAuthorizationStatus()
+                isNotificationsDenied = (status == .denied)
+                if notificationManager.isNotificationsEnabled && status == .denied {
+                    notificationWarning = "Permessi negati: abilita le notifiche in Impostazioni iPhone > No Excuses."
                 }
             }
         }
@@ -287,10 +457,11 @@ struct SettingsView: View {
         notificationManager.isNotificationsEnabled = enabled
         if enabled {
             await notificationManager.requestAuthorizationIfNeeded()
-            let status = await notificationManager.checkAuthorizationStatus()
-            if status == .denied {
-                notificationWarning = "Permessi negati: abilita le notifiche in Impostazioni iPhone > No Excuses."
-            }
+        }
+        let status = await notificationManager.checkAuthorizationStatus()
+        isNotificationsDenied = (status == .denied)
+        if enabled && status == .denied {
+            notificationWarning = "Permessi negati: abilita le notifiche in Impostazioni iPhone > No Excuses."
         }
         if NetworkMonitor.shared.isOnline, let client = SupabaseManager.shared.client {
             _ = try? await client.auth.update(user: UserAttributes(data: ["native_notifications_enabled": .bool(enabled)]))

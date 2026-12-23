@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Sheet per spostare più schede esistenti in una cartella in un'unica operazione.
+/// Sheet per spostare più schede esistenti in una cartella in un'unica operazione, con ricerca live.
 struct MoveSchedeToFolderSheet: View {
     let userId: String
     let targetFolder: WorkoutFolder
@@ -12,10 +12,23 @@ struct MoveSchedeToFolderSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedIds: Set<Int> = []
+    @State private var searchText: String = ""
     @State private var isMoving = false
 
-    private var allSelected: Bool {
-        !candidateSchede.isEmpty && selectedIds.count == candidateSchede.count
+    private var filteredCandidates: [Scheda] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return candidateSchede }
+        return candidateSchede.filter { scheda in
+            if scheda.nome.lowercased().contains(query) { return true }
+            return scheda.exercises.contains { ex in
+                if ex.name.lowercased().contains(query) { return true }
+                return ex.subExercises?.contains { $0.name.lowercased().contains(query) } ?? false
+            }
+        }
+    }
+
+    private var allVisibleSelected: Bool {
+        !filteredCandidates.isEmpty && filteredCandidates.allSatisfy { selectedIds.contains($0.idScheda) }
     }
 
     var body: some View {
@@ -29,10 +42,16 @@ struct MoveSchedeToFolderSheet: View {
                         systemImage: "folder.badge.minus",
                         description: Text("Tutte le tue schede sono già in \"\(targetFolder.name)\".")
                     )
+                } else if filteredCandidates.isEmpty {
+                    ContentUnavailableView(
+                        "Nessun risultato",
+                        systemImage: "magnifyingglass",
+                        description: Text("Nessuna scheda corrisponde a \"\(searchText)\".")
+                    )
                 } else {
                     List {
                         Section {
-                            ForEach(candidateSchede) { scheda in
+                            ForEach(filteredCandidates) { scheda in
                                 let isSelected = selectedIds.contains(scheda.idScheda)
                                 let currentFolder = schedeStore.folderName(for: scheda.idScheda)
 
@@ -83,19 +102,21 @@ struct MoveSchedeToFolderSheet: View {
             }
             .navigationTitle("Sposta in Cartella")
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $searchText, prompt: "Cerca scheda o esercizio")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Annulla") { dismiss() }
                         .disabled(isMoving)
                 }
-                if !candidateSchede.isEmpty {
+                if !filteredCandidates.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(allSelected ? "Deseleziona" : "Seleziona tutte") {
+                        Button(allVisibleSelected ? "Deseleziona" : "Seleziona tutte") {
                             Haptics.light()
-                            if allSelected {
-                                selectedIds.removeAll()
+                            let visibleIds = Set(filteredCandidates.map(\.idScheda))
+                            if allVisibleSelected {
+                                selectedIds.subtract(visibleIds)
                             } else {
-                                selectedIds = Set(candidateSchede.map(\.idScheda))
+                                selectedIds.formUnion(visibleIds)
                             }
                         }
                         .foregroundStyle(AppTheme.accent)
@@ -122,7 +143,7 @@ struct MoveSchedeToFolderSheet: View {
                             .font(.headline.weight(.bold))
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: 36)
+                        .frame(minHeight: AppTheme.ButtonHeight.primary - 14)
                     }
                     .applePrimaryButtonStyle(tint: selectedIds.isEmpty ? AppTheme.secondarySurface : AppTheme.accent)
                     .disabled(selectedIds.isEmpty || isMoving)
@@ -151,13 +172,33 @@ struct MoveSchedeToFolderSheet: View {
     }
 }
 
-/// Sheet riutilizzabile per creare una cartella con selezione del colore.
-struct CreateFolderSheet: View {
-    let onCreate: (_ name: String, _ colorHex: String) -> Void
+/// Alias retrocompatibile per i call-site esistenti.
+typealias CreateFolderSheet = FolderEditorSheet
+
+/// Sheet riutilizzabile per creare o modificare (nome e colore) una cartella.
+struct FolderEditorSheet: View {
+    let existingFolder: WorkoutFolder?
+    let onSave: (_ name: String, _ colorHex: String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var name: String = ""
-    @State private var selectedColorHex: String = AppTheme.folderColorPalette[0].hex
+    @State private var name: String
+    @State private var selectedColorHex: String
+
+    init(
+        existingFolder: WorkoutFolder? = nil,
+        onSave: @escaping (_ name: String, _ colorHex: String) -> Void
+    ) {
+        self.existingFolder = existingFolder
+        self.onSave = onSave
+        self._name = State(initialValue: existingFolder?.name ?? "")
+        self._selectedColorHex = State(initialValue: existingFolder?.color ?? AppTheme.folderColorPalette[0].hex)
+    }
+
+    init(onCreate: @escaping (_ name: String, _ colorHex: String) -> Void) {
+        self.init(existingFolder: nil, onSave: onCreate)
+    }
+
+    private var isEditMode: Bool { existingFolder != nil }
 
     private var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -195,9 +236,9 @@ struct CreateFolderSheet: View {
                                 spacing: 12
                             ) {
                                 ForEach(AppTheme.folderColorPalette, id: \.hex) { item in
-                                    let isSelected = selectedColorHex == item.hex
+                                    let isSelected = selectedColorHex.caseInsensitiveCompare(item.hex) == .orderedSame
                                     Button {
-                                        Haptics.light()
+                                        Haptics.selection()
                                         selectedColorHex = item.hex
                                     } label: {
                                         ZStack {
@@ -215,7 +256,7 @@ struct CreateFolderSheet: View {
                                         }
                                         .frame(width: 48, height: 48)
                                     }
-                                    .buttonStyle(.plain)
+                                    .pressScaleButtonStyle()
                                     .accessibilityLabel(item.name)
                                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                                 }
@@ -230,16 +271,16 @@ struct CreateFolderSheet: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
-            .navigationTitle("Nuova Cartella")
+            .navigationTitle(isEditMode ? "Modifica Cartella" : "Nuova Cartella")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Annulla") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Crea") {
+                    Button(isEditMode ? "Salva" : "Crea") {
                         guard !trimmedName.isEmpty else { return }
-                        onCreate(trimmedName, selectedColorHex)
+                        onSave(trimmedName, selectedColorHex)
                         dismiss()
                     }
                     .bold()

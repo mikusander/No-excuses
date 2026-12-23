@@ -10,6 +10,21 @@ enum AppTheme {
     static let cardBorder = Color.white.opacity(0.08)
     static let subtleText = Color(hex: 0xA1A1A6)
 
+    enum Semantic {
+        static let work = AppTheme.accent
+        static let rest = Color(hex: 0x38BDF8)
+        static let restDeep = Color(hex: 0x0EA5E9)
+        static let success = Color(hex: 0x22C55E)
+        static let warning = Color(hex: 0xF59E0B)
+        static let danger = Color(hex: 0xEF4444)
+        static let info = Color(hex: 0x3B82F6)
+    }
+
+    enum ButtonHeight {
+        static let primary: CGFloat = 50
+        static let compact: CGFloat = 44
+    }
+
     enum Spacing {
         static let tight: CGFloat = 4
         static let compact: CGFloat = 8
@@ -113,6 +128,57 @@ struct FitnessCardModifier: ViewModifier {
     }
 }
 
+struct HeroFitnessCardModifier: ViewModifier {
+    var cornerRadius: CGFloat = 26
+    var glowColor: Color = AppTheme.accent
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(
+                shape
+                    .fill(AppTheme.card)
+                    .overlay(
+                        RadialGradient(
+                            colors: [glowColor.opacity(0.16), .clear],
+                            center: .topLeading,
+                            startRadius: 0,
+                            endRadius: 240
+                        )
+                    )
+                    .clipShape(shape)
+            )
+            .overlay(
+                shape
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [glowColor.opacity(0.45), Color.white.opacity(0.08)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.9
+                    )
+            )
+    }
+}
+
+struct PressScaleButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.975
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        if reduceMotion {
+            configuration.label
+                .opacity(configuration.isPressed ? 0.85 : 1)
+        } else {
+            configuration.label
+                .scaleEffect(configuration.isPressed ? scale : 1)
+                .opacity(configuration.isPressed ? 0.92 : 1)
+                .animation(.spring(duration: 0.16), value: configuration.isPressed)
+        }
+    }
+}
+
 // MARK: - Apple Liquid Glass (iOS 26+ con fallback iOS 18)
 
 struct LiquidGlassContainer<Content: View>: View {
@@ -210,6 +276,17 @@ extension View {
         )
     }
 
+    func heroFitnessCard(
+        cornerRadius: CGFloat = 26,
+        glowColor: Color = AppTheme.accent
+    ) -> some View {
+        modifier(HeroFitnessCardModifier(cornerRadius: cornerRadius, glowColor: glowColor))
+    }
+
+    func pressScaleButtonStyle(scale: CGFloat = 0.975) -> some View {
+        buttonStyle(PressScaleButtonStyle(scale: scale))
+    }
+
     func liquidGlassPill(tint: Color? = nil, interactive: Bool = false) -> some View {
         modifier(LiquidGlassShapeModifier(shape: Capsule(), tint: tint, interactive: interactive))
     }
@@ -245,23 +322,51 @@ extension View {
 
 @MainActor
 enum Haptics {
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private static let heavyGenerator = UIImpactFeedbackGenerator(style: .heavy)
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+
     static func light() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        guard AppPreferences.shared.hapticsEnabled else { return }
+        lightGenerator.prepare()
+        lightGenerator.impactOccurred()
     }
 
     static func medium() {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        guard AppPreferences.shared.hapticsEnabled else { return }
+        mediumGenerator.prepare()
+        mediumGenerator.impactOccurred()
+    }
+
+    static func heavy() {
+        guard AppPreferences.shared.hapticsEnabled else { return }
+        heavyGenerator.prepare()
+        heavyGenerator.impactOccurred()
+    }
+
+    static func selection() {
+        guard AppPreferences.shared.hapticsEnabled else { return }
+        selectionGenerator.prepare()
+        selectionGenerator.selectionChanged()
     }
 
     static func success() {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        guard AppPreferences.shared.hapticsEnabled else { return }
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(.success)
     }
 
     static func warning() {
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        guard AppPreferences.shared.hapticsEnabled else { return }
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(.warning)
     }
 
     static func error() {
-        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        guard AppPreferences.shared.hapticsEnabled else { return }
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(.error)
     }
 }

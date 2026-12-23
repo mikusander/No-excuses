@@ -8,6 +8,9 @@ struct ActiveWorkoutPortraitView: View {
     let onNoteTap: () -> Void
     let onRepCounterTap: () -> Void
     let onInstructionTap: () -> Void
+    var onWeightTap: () -> Void = {}
+    var onUpcomingWeightTap: () -> Void = {}
+    var onAudioModeCycled: (AudioMode) -> Void = { _ in }
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -15,14 +18,19 @@ struct ActiveWorkoutPortraitView: View {
     var body: some View {
         VStack(spacing: 10) {
             WorkoutHeader(
-                store: store, voice: voiceCommands, exit: onExitTap, overview: onOverviewTap,
-                note: onNoteTap, counter: onRepCounterTap
+                store: store,
+                voice: voiceCommands,
+                exit: onExitTap,
+                overview: onOverviewTap,
+                note: onNoteTap,
+                counter: onRepCounterTap,
+                onAudioModeCycled: onAudioModeCycled
             )
             .padding(.horizontal, 16)
             .padding(.top, 4)
 
             if let ex = store.currentExercise {
-                // Navigazione minimale + titolo esercizio
+                // Navigazione e titolo esercizio (mantenuti attivi anche durante il recupero)
                 HStack(spacing: 10) {
                     Button {
                         store.previousExercise()
@@ -59,10 +67,9 @@ struct ActiveWorkoutPortraitView: View {
                     .disabled(store.isLastExercise)
                 }
                 .padding(.horizontal, 16)
-
                 .exerciseSwipe(store)
 
-                // Stage centrale minimale a tutto spazio
+                // Stage centrale
                 WorkoutStage {
                     if store.isResting {
                         restStageView
@@ -113,17 +120,42 @@ struct ActiveWorkoutPortraitView: View {
         }
     }
 
+    // MARK: - Recupero
+
     private var restStageView: some View {
-        VStack(spacing: 12) {
+        let isUrgent = !store.isRestPaused && store.restRemainingSeconds > 0 && store.restRemainingSeconds <= 3
+        let ringColor: Color =
+            store.isRestPaused
+            ? AppTheme.subtleText
+            : (isUrgent ? AppTheme.accent : AppTheme.Semantic.rest)
+
+        return VStack(spacing: 12) {
             Spacer(minLength: 0)
 
             ZStack {
+                if !store.isRestPaused {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [ringColor.opacity(isUrgent ? 0.28 : 0.16), .clear],
+                                center: .center,
+                                startRadius: 10,
+                                endRadius: 140
+                            )
+                        )
+                        .scaleEffect(isUrgent && !reduceMotion ? 1.07 : 1.0)
+                        .animation(
+                            reduceMotion ? nil : .easeInOut(duration: 0.45),
+                            value: store.restRemainingSeconds
+                        )
+                }
+
                 Circle()
                     .stroke(Color.white.opacity(0.08), lineWidth: 11)
                 Circle()
                     .trim(from: 0, to: store.restProgressRatio)
                     .stroke(
-                        store.isRestPaused ? AppTheme.subtleText : AppTheme.accent,
+                        ringColor,
                         style: StrokeStyle(lineWidth: 11, lineCap: .round)
                     )
                     .rotationEffect(.degrees(-90))
@@ -131,19 +163,26 @@ struct ActiveWorkoutPortraitView: View {
 
                 VStack(spacing: 4) {
                     Text(store.isRestPaused ? "In pausa" : "Recupero")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(store.isRestPaused ? AppTheme.subtleText : AppTheme.accent)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(ringColor)
                     Text(formatDuration(store.restRemainingSeconds))
                         .font(AppTheme.metric(56)).lineLimit(1).minimumScaleFactor(0.48)
                         .foregroundStyle(.white)
                         .contentTransition(.numericText(countsDown: true))
-                        .timerGestures(toggle: store.toggleRestPause, reset: store.restartRest)
+                        .scaleEffect(isUrgent && !reduceMotion ? 1.05 : 1.0)
+                        .animation(
+                            reduceMotion ? nil : .spring(duration: 0.22),
+                            value: store.restRemainingSeconds
+                        )
                 }
                 .padding(.horizontal, 15)
             }
             .aspectRatio(1, contentMode: .fit)
-            .containerRelativeFrame(.vertical) { height, _ in min(252, max(156, height - 192)) }
-            .padding(.top, 6)
+            .containerRelativeFrame(.vertical) { height, _ in min(240, max(150, height - 220)) }
+            .timerGestures(toggle: store.toggleRestPause, reset: store.restartRest)
+            .accessibilityLabel(store.isRestPaused ? "Riprendi recupero" : "Metti in pausa recupero")
+            .accessibilityValue(formatDurationCompact(store.restRemainingSeconds))
+            .padding(.top, 4)
 
             Button {
                 store.toggleRestPause()
@@ -157,26 +196,7 @@ struct ActiveWorkoutPortraitView: View {
             }
             .appleSecondaryButtonStyle()
 
-            let preview = store.upcomingRestPreview
-            VStack(spacing: 3) {
-                Text("In arrivo")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(AppTheme.subtleText)
-                Text(preview.title)
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                if !preview.subtitle.isEmpty {
-                    Text(preview.subtitle)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(AppTheme.accentLight)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .padding(.horizontal, 16)
-            .fitnessCard(cornerRadius: 20)
+            UpcomingRestCard(details: store.upcomingRestDetails, onWeightTap: onUpcomingWeightTap)
 
             Spacer(minLength: 0)
         }
@@ -186,7 +206,7 @@ struct ActiveWorkoutPortraitView: View {
 
     private func emomStageView(_ ex: Exercise) -> some View {
         let isUrgent = store.emomActive && store.emomRoundRemainingSeconds <= 3 && store.emomRoundRemainingSeconds > 0
-        let accentColor: Color = store.emomWorkFinished ? .green : AppTheme.accent
+        let accentColor: Color = store.emomWorkFinished ? AppTheme.Semantic.success : AppTheme.accent
 
         return VStack(spacing: 12) {
             VStack(spacing: 14) {
@@ -195,9 +215,15 @@ struct ActiveWorkoutPortraitView: View {
                         .font(.subheadline.monospacedDigit().weight(.bold))
                         .foregroundStyle(accentColor)
                     Spacer()
-                    Text("EMOM")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppTheme.subtleText)
+                    if store.emomWorkFinished {
+                        Label("Lavoro finito", systemImage: "checkmark.circle.fill")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(AppTheme.Semantic.success)
+                    } else {
+                        Text("EMOM")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.subtleText)
+                    }
                 }
 
                 VStack(spacing: 8) {
@@ -205,7 +231,8 @@ struct ActiveWorkoutPortraitView: View {
                         .font(AppTheme.metric(74)).lineLimit(1).minimumScaleFactor(0.48)
                         .foregroundStyle(
                             store.emomWorkFinished
-                                ? .green : (isUrgent ? AppTheme.accent : (store.emomActive ? .white : AppTheme.subtleText))
+                                ? AppTheme.Semantic.success
+                                : (isUrgent ? AppTheme.accent : (store.emomActive ? .white : AppTheme.subtleText))
                         )
                         .contentTransition(.numericText(countsDown: true))
 
@@ -220,6 +247,7 @@ struct ActiveWorkoutPortraitView: View {
                     }
                     .frame(height: 5)
                 }
+                .padding(.vertical, 6)
                 .frame(maxWidth: .infinity)
                 .timerGestures(toggle: store.toggleEmomTimer, reset: store.resetEmomTimer)
                 .accessibilityElement(children: .combine)
@@ -228,13 +256,25 @@ struct ActiveWorkoutPortraitView: View {
 
                 HStack(spacing: 8) {
                     Button {
+                        store.toggleEmomTimer()
+                    } label: {
+                        Label(
+                            store.emomActive ? "Pausa" : "Avvia",
+                            systemImage: store.emomActive ? "pause.fill" : "play.fill"
+                        )
+                        .font(.caption.weight(.bold))
+                    }
+                    .appleSecondaryButtonStyle()
+
+                    Button {
                         store.toggleEmomWorkFinished()
                     } label: {
                         Label(
-                            store.emomWorkFinished ? "Riprendi" : "Lavoro finito",
+                            store.emomWorkFinished ? "Riprendi" : "Finito",
                             systemImage: store.emomWorkFinished ? "arrow.uturn.backward" : "checkmark"
                         )
                         .font(.caption.weight(.bold))
+                        .foregroundStyle(store.emomWorkFinished ? AppTheme.Semantic.success : .white)
                     }
                     .appleSecondaryButtonStyle()
 
@@ -271,14 +311,19 @@ struct ActiveWorkoutPortraitView: View {
                     .padding(12)
                     .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
+
+                instructionButtonIfNeeded(ex)
             }
             .padding(18)
-            .fitnessCard(cornerRadius: 26, borderColor: accentColor.opacity(0.4))
-
+            .fitnessCard(
+                cornerRadius: 26,
+                backgroundColor: store.emomWorkFinished ? AppTheme.Semantic.success.opacity(0.08) : AppTheme.card,
+                borderColor: accentColor.opacity(0.45)
+            )
         }
     }
 
-    // MARK: - Reps (Minimale e pulito)
+    // MARK: - Reps
 
     private func repsStageView(_ ex: Exercise) -> some View {
         VStack(spacing: typeSize.isAccessibilitySize ? 4 : 14) {
@@ -298,7 +343,7 @@ struct ActiveWorkoutPortraitView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(AppTheme.subtleText)
 
-                weightPill
+                weightButton
                     .padding(.top, typeSize.isAccessibilitySize ? 0 : 6)
 
                 instructionButtonIfNeeded(ex)
@@ -308,7 +353,6 @@ struct ActiveWorkoutPortraitView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(typeSize.isAccessibilitySize ? 10 : 22)
             .fitnessCard(cornerRadius: 28)
-
         }
     }
 
@@ -318,30 +362,43 @@ struct ActiveWorkoutPortraitView: View {
         let isMax = store.isCurrentTargetMaxDuration
         let displaySeconds = isMax ? store.isometryStopwatchElapsed : store.isometryRemainingSeconds
         let isRunning = isMax ? store.isometryStopwatchActive : store.isometryActive
+        let isDone = !isMax && !isRunning && store.isDurationTimerCompleted && displaySeconds == 0
 
         return VStack(spacing: 14) {
             VStack(spacing: 12) {
                 HStack {
                     Text(store.currentHeaderBadgeText)
                         .font(.subheadline.monospacedDigit().weight(.bold))
-                        .foregroundStyle(AppTheme.accent)
+                        .foregroundStyle(isDone ? AppTheme.Semantic.success : AppTheme.accent)
                     Spacer()
-                    Text(store.currentPyramidStep?.type.displayName ?? ex.type.displayName)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppTheme.subtleText)
+                    if isDone {
+                        Label("Completato", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(AppTheme.Semantic.success)
+                    } else {
+                        Text(store.currentPyramidStep?.type.displayName ?? ex.type.displayName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.subtleText)
+                    }
                 }
 
                 Spacer(minLength: 0)
 
-                Text(formatDuration(displaySeconds))
-                    .font(AppTheme.metric(76)).lineLimit(1).minimumScaleFactor(0.48)
-                    .foregroundStyle(isRunning ? .white : AppTheme.subtleText)
-                    .contentTransition(.numericText(countsDown: !isMax))
-                    .timerGestures(toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
+                VStack(spacing: 6) {
+                    Text(formatDuration(displaySeconds))
+                        .font(AppTheme.metric(76)).lineLimit(1).minimumScaleFactor(0.48)
+                        .foregroundStyle(
+                            isDone ? AppTheme.Semantic.success : (isRunning ? .white : AppTheme.subtleText)
+                        )
+                        .contentTransition(.numericText(countsDown: !isMax))
+                }
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .timerGestures(toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
 
                 WorkoutTimerControls(running: isRunning, toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
 
-                weightPill
+                weightButton
                     .padding(.top, 2)
 
                 instructionButtonIfNeeded(ex)
@@ -350,8 +407,12 @@ struct ActiveWorkoutPortraitView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(typeSize.isAccessibilitySize ? 10 : 22)
-            .fitnessCard(cornerRadius: 28, borderColor: isRunning ? AppTheme.accent.opacity(0.5) : AppTheme.cardBorder)
-
+            .fitnessCard(
+                cornerRadius: 28,
+                borderColor: isDone
+                    ? AppTheme.Semantic.success.opacity(0.6)
+                    : (isRunning ? AppTheme.accent.opacity(0.5) : AppTheme.cardBorder)
+            )
         }
     }
 
@@ -376,11 +437,11 @@ struct ActiveWorkoutPortraitView: View {
                     let isDone = idx < store.currentSubExerciseIndex
                     HStack(spacing: 12) {
                         Image(systemName: isDone ? "checkmark.circle.fill" : (isActive ? "flame.fill" : "circle"))
-                            .foregroundStyle(isDone ? .green : (isActive ? AppTheme.accent : AppTheme.subtleText))
+                            .foregroundStyle(isDone ? AppTheme.Semantic.success : (isActive ? AppTheme.accent : AppTheme.subtleText))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(sub.name)
                                 .font(.headline)
-                                .foregroundStyle(isActive ? .white : (isDone ? .green : .white.opacity(0.75)))
+                                .foregroundStyle(isActive ? .white : (isDone ? AppTheme.Semantic.success : .white.opacity(0.75)))
                             Text("\(subMetricText(sub)) · \(formatWeight(sub.weightKg))")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(isActive ? AppTheme.accentLight : AppTheme.subtleText)
@@ -394,15 +455,26 @@ struct ActiveWorkoutPortraitView: View {
                     )
                 }
 
+                weightButton
+                    .padding(.top, 2)
+
                 if store.isCurrentTargetDurationBased {
                     let isMax = store.isCurrentTargetMaxDuration
-                    Text(formatDuration(isMax ? store.isometryStopwatchElapsed : store.isometryRemainingSeconds))
-                        .font(.title3.monospacedDigit().bold())
-                        .timerGestures(toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
-                    WorkoutTimerControls(
-                        running: isMax ? store.isometryStopwatchActive : store.isometryActive,
-                        toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
+                    VStack(spacing: 8) {
+                        Text(formatDuration(isMax ? store.isometryStopwatchElapsed : store.isometryRemainingSeconds))
+                            .font(.title2.monospacedDigit().bold())
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity)
+                            .timerGestures(toggle: store.toggleIsometryTimer, reset: store.resetIsometryTimer)
+                        WorkoutTimerControls(
+                            running: isMax ? store.isometryStopwatchActive : store.isometryActive,
+                            toggle: store.toggleIsometryTimer,
+                            reset: store.resetIsometryTimer
+                        )
+                    }
                 }
+
+                instructionButtonIfNeeded(ex)
             }
             .padding(16)
             .fitnessCard(cornerRadius: 24)
@@ -430,33 +502,28 @@ struct ActiveWorkoutPortraitView: View {
                 Text(formatDuration(store.circuitStopwatchElapsed))
                     .font(AppTheme.metric(56)).lineLimit(1).minimumScaleFactor(0.48)
                     .foregroundStyle(store.circuitStopwatchActive ? .white : AppTheme.subtleText)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity)
                     .timerGestures(toggle: store.toggleCircuitStopwatch, reset: store.resetCurrentCircuit)
 
-                Button {
-                    store.toggleCircuitStopwatch()
-                } label: {
-                    Label(
-                        store.circuitStopwatchActive ? "Pausa" : "Avvia",
-                        systemImage: store.circuitStopwatchActive ? "pause.fill" : "play.fill"
-                    )
-                    .font(.subheadline.weight(.bold))
-                }
-                .appleSecondaryButtonStyle()
+                WorkoutTimerControls(
+                    running: store.circuitStopwatchActive,
+                    toggle: store.toggleCircuitStopwatch,
+                    reset: store.resetCurrentCircuit
+                )
 
                 Divider().overlay(Color.white.opacity(0.08))
 
-                Group {
-                    VStack(spacing: 7) {
-                        ForEach(Array(subs.enumerated()), id: \.element.id) { idx, sub in
-                            HStack {
-                                Text("\(idx + 1). \(sub.name)")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                Spacer()
-                                Text(subMetricText(sub))
-                                    .font(.caption.monospacedDigit().weight(.bold))
-                                    .foregroundStyle(AppTheme.accentLight)
-                            }
+                VStack(spacing: 7) {
+                    ForEach(Array(subs.enumerated()), id: \.element.id) { idx, sub in
+                        HStack {
+                            Text("\(idx + 1). \(sub.name)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Text(subMetricText(sub))
+                                .font(.caption.monospacedDigit().weight(.bold))
+                                .foregroundStyle(AppTheme.accentLight)
                         }
                     }
                 }
@@ -464,16 +531,16 @@ struct ActiveWorkoutPortraitView: View {
                 if !store.circuitLapTimes.isEmpty {
                     Text(
                         store.circuitLapTimes.enumerated().map { "G\($0.offset + 1) \($0.element > 0 ? formatDuration($0.element) : "—")" }
-                            .joined(
-                                separator: " · ")
+                            .joined(separator: " · ")
                     )
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(AppTheme.subtleText)
                 }
+
+                instructionButtonIfNeeded(ex)
             }
             .padding(18)
             .fitnessCard(cornerRadius: 26)
-
         }
     }
 
@@ -503,27 +570,41 @@ struct ActiveWorkoutPortraitView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(AppTheme.subtleText)
 
-                weightPill
+                weightButton
                     .padding(.top, typeSize.isAccessibilitySize ? 0 : 6)
+
+                instructionButtonIfNeeded(ex)
 
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(typeSize.isAccessibilitySize ? 10 : 22)
             .fitnessCard(cornerRadius: 28)
-
         }
     }
 
     // MARK: - Componenti Comuni
 
-    private var weightPill: some View {
-        Label(store.currentWeightLabel, systemImage: "scalemass.fill")
+    private var weightButton: some View {
+        Button {
+            Haptics.light()
+            onWeightTap()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "scalemass.fill")
+                Text(store.currentWeightLabel)
+                Image(systemName: "pencil")
+                    .font(.caption2.weight(.bold))
+                    .opacity(0.75)
+            }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(AppTheme.accentLight)
             .padding(.horizontal, 14)
-            .padding(.vertical, 6)
+            .padding(.vertical, 7)
             .liquidGlassPill()
+        }
+        .pressScaleButtonStyle()
+        .accessibilityLabel("Modifica carico: \(store.currentWeightLabel)")
     }
 
     @ViewBuilder
